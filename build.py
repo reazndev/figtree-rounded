@@ -494,7 +494,7 @@ def join_qu(first, second):
         + [tangent(high, bowl[-3], top)]
         + cap
         + [tangent(low, bowl[2], bottom)],
-        counter,
+        curved_q_counter(counter),
         u,
     ]
 
@@ -673,8 +673,6 @@ def build(source, output):
     glyf = font["glyf"]
     inset = (font["OS/2"].usWeightClass / 100 + 6) * (1 + RADIUS_INCREASE)
     stem = glyf["dotlessi"].coordinates[7][0] - glyf["dotlessi"].coordinates[4][0]
-    bowl, counter = glyph_contours(glyf, "Q")
-    glyf["Q"] = from_contours([bowl, curved_q_counter(counter)])
     draw_f_shoulder(glyf["f"])
     add_features(font, stem)
     space_terminals(font)
@@ -688,11 +686,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.309
+    font["head"].fontRevision = 2.310
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.309" if record.nameID == 5 else "2.309;" + record.toUnicode()
+                "Version 2.310" if record.nameID == 5 else "2.310;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

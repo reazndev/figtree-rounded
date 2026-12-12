@@ -117,11 +117,10 @@ def check(path, original):
     shaper = hb.Font(hb.Face(data.getvalue()))
     check_hooks(font)
     check_spacing(font, shaper)
-    # Both forms of Q share the inner curve, including its control points.
     q, qu = font["glyf"]["Q"], font["glyf"]["Q_u"]
     assert (
         q.coordinates[q.endPtsOfContours[0] + 1 :]
-        == qu.coordinates[qu.endPtsOfContours[0] + 1 : qu.endPtsOfContours[1] + 1]
+        != qu.coordinates[qu.endPtsOfContours[0] + 1 : qu.endPtsOfContours[1] + 1]
     )
     adjustments = []
     for text, left in (("ro", "r"), ("rro", "r_r")):
