@@ -22,8 +22,8 @@ from fontTools.varLib.featureVars import sortFeatureList
 RADIUS_INCREASE = 0.12
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
-DISCRETIONARY = ("ft", "fft", "tt", "tf", "ti", "tti", "fti", "tfi", "tfl")
-LIGATURES = ("ffi", "ffl", "ff", "fi", "fl")
+DISCRETIONARY = ("ft", "fft", "tt", "tf", "ti", "tti", "fti", "tfi")
+LIGATURES = ("ffi", "ff", "fi")
 
 
 def arc(a, b, c, cap=False):
@@ -201,7 +201,7 @@ def round_contour(points, on, inset, stem, slope):
                 for p in arc(a, b, c, a == points[i - 2] or c == points[(i + 2) % n])
             )
         elif on[i] and a != b and b != c:
-            # Short fillets keep the counters open, even in Black.
+            # Short fillets keep the counters open in heavy weights.
             u, v = a - b, c - b
             d = min(inset, abs(u) / 4, abs(v) / 4)
             if d >= 3 and abs(u / abs(u) + v / abs(v)) > 0.5:
@@ -297,7 +297,7 @@ def draw_f_shoulder(f):
     stem = (points[right][0] - left) / 2
     reach = max(x - slope * (y - 500) for x, y in shoulder) - left - 2 * stem
 
-    # Keep the original reach. Open the bend in Black to leave room inside.
+    # Keep the original reach. Open the bend in heavy weights to leave room inside.
     radius = max(stem + 22, reach / (1 + sin(radians(30))))
     turn = asin(reach / radius - 1)
     cx, cy = left + stem + radius, top - stem - radius
@@ -403,14 +403,10 @@ def join_letters(font, letters, hooked=False):
             upper.extend(points[start:stop])
             lower.append(points[right + 7 :] + (points[: left - 6] if pos else []))
         else:
-            # The last i or l keeps its right side. Split the left stem at the bar.
+            # The final i keeps its right side. Split the left stem at the bar.
             x, y, _ = points[2]
             slope = (points[3][0] - x) / (points[3][1] - y)
-            if letter == "l":
-                upper.append((x + slope * (500 - y), 500, 1))
-                upper.extend(points[3:6])
-            else:
-                dot = points[ends[0] + 1 :]
+            dot = points[ends[0] + 1 :]
             upper.extend(points[6 : ends[0] + 1] + points[:3])
             upper.append((x + slope * (bottom - y), bottom, 1))
         width += font["hmtx"][letter][0]
@@ -486,7 +482,7 @@ def add_features(font, stem):
 
 
 def space_terminals(font):
-    """Give projecting tips clearance in ExtraBold and Black."""
+    """Give projecting tips clearance in heavy weights."""
     weight = font["OS/2"].usWeightClass
     if weight < 800:
         return
@@ -545,11 +541,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.305
+    font["head"].fontRevision = 2.306
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.305" if record.nameID == 5 else "2.305;" + record.toUnicode()
+                "Version 2.306" if record.nameID == 5 else "2.306;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
@@ -562,4 +558,6 @@ if __name__ == "__main__":
         ["git", "ls-tree", "-r", "--name-only", BASE, "fonts/ttf"], cwd=ROOT
     )
     for path in paths.decode().splitlines():
+        if Path(path).stem.endswith(("-Black", "-BlackItalic")):
+            continue
         build(check_output(["git", "show", f"{BASE}:{path}"], cwd=ROOT), ROOT / "fonts")

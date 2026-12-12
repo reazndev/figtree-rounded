@@ -108,14 +108,21 @@ def check(path, original):
         base = font.getBestCmap()[ord(letter)]
         assert shape(shaper, letter, {}) == [base]
         assert shape(shaper, letter, {tag: True}) == [base + "." + tag]
-    for pair in ("ct", "st", "sp", "tl"):
+    for pair in ("ct", "st", "sp", "tl", "fl"):
         assert shape(shaper, pair, {"dlig": True}) == list(pair)
     assert shape(shaper, "little", {"dlig": True}) == ["l", "i", "t_t", "l", "e"]
-    for word, join in (("lifting", "f_t_i"), ("outfit", "t_f_i"), ("outflow", "t_f_l")):
+    for word, join in (("lifting", "f_t_i"), ("outfit", "t_f_i")):
         assert join in shape(shaper, word, {"dlig": True})
         assert join + ".ss03" in shape(shaper, word, {"dlig": True, "ss03": True})
     assert "f_i" in shape(shaper, "outfit", {})
-    assert "f_l" in shape(shaper, "outflow", {})
+    for optional in (False, True):
+        for hooked in (False, True):
+            features = {"dlig": optional, "ss03": hooked}
+            for prefix in ("f", "ff", "tf"):
+                assert shape(shaper, prefix + "l", features) == [
+                    *shape(shaper, prefix, features),
+                    "l",
+                ]
     for text in LIGATURES + DISCRETIONARY:
         name = "_".join(text)
         options = {"dlig": True} if text in DISCRETIONARY else {}
@@ -134,7 +141,11 @@ def check(path, original):
 
 if __name__ == "__main__":
     paths = sorted((ROOT / "fonts/ttf").glob("*.ttf"))
-    assert len(paths) == 14
+    assert len(paths) == 12
+    assert not any("Black" in path.stem for path in paths)
+    assert {path.stem for path in paths} == {
+        path.stem for path in (ROOT / "fonts/woff2").glob("*.woff2")
+    }
     for path in paths:
         print(path.stem)
         source = check_output(

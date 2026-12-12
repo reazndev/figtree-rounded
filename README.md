@@ -4,16 +4,16 @@ A rounded version of [Figtree](https://github.com/erikdkennedy/figtree) by Erik 
 
 See it in use at [ruu.by](https://ruu.by).
 
-Seven weights from Light to Black, each with an italic. Use `fonts/ttf` for desktop apps and Figma, and `fonts/woff2` for the web. Licensed under the [SIL Open Font License 1.1](LICENSE), like the original.
+Six weights from Light to ExtraBold, each with an italic. Use `fonts/ttf` for desktop apps and Figma, and `fonts/woff2` for the web. Licensed under the [SIL Open Font License 1.1](LICENSE), like the original.
 
 ## Letter styles and ligatures
 
-Try "lifting", "outfit", "outflow" and "setting" with discretionary ligatures on and off.
+Try "lifting", "outfit" and "setting" with discretionary ligatures on and off.
 
 | OpenType setting | Effect | Default |
 | --- | --- | --- |
-| `liga` | Joins fi, fl, ff, ffi and ffl | On |
-| `dlig` | Joins ft, fft, tt, tf, ti, tti, fti, tfi and tfl | Off |
+| `liga` | Joins fi, ff and ffi | On |
+| `dlig` | Joins ft, fft, tt, tf, ti, tti, fti and tfi | Off |
 | `ss03` | Gives f a leftward hook below the baseline, including in ligatures | Off |
 | `ss04` | Adds a short rightward stroke at the top of j, ȷ and ĵ | Off |
 
