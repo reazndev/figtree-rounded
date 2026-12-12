@@ -19,6 +19,7 @@ from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
 from fontTools.varLib.featureVars import sortFeatureList
 
+RADIUS_INCREASE = 0.12
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
 DISCRETIONARY = ("ft", "fft", "tt", "tf", "ti", "tti")
@@ -41,6 +42,38 @@ def arc(a, b, c, cap=False):
     # Adjacent off-curve points imply their midpoint in TrueType.
     mid = (left + right) / 2
     return arc(a, left, mid) + arc(mid, right, c)
+
+
+def round_tip(points, indices, radius, u, v):
+    """Fit a semicircle to both sides of a curved stroke when space permits."""
+    before, start, left, _, _, right, end, after = indices
+    sides = ((before, start, left, u), (after, end, right, v))
+    a, b = points[left], points[right]
+    depths = [
+        min(radius * 0.9, abs(points[h] - points[c]) * 0.68) for h, _, c, _ in sides
+    ]
+
+    def unit(vector):
+        return vector / abs(vector)
+
+    # Include the approach to the tip so that short handles don't set its angle.
+    previous, following = points[before - 1], points[(after + 1) % len(points)]
+    axis = unit(u + v + 0.7 * (unit(previous - a) + unit(following - b)))
+    center = (a + b) / 2 + axis * (sum(depths) / 2 + radius * 0.22)
+    normal = radius * axis * 1j
+    anchors = (center - normal, center + normal)
+    space = [((q - p) / axis).real for q, p in zip((previous, following), anchors)]
+    if min(space) > radius * 0.45:
+        for (handle, anchor, corner, _), p in zip(sides, anchors):
+            length = ((points[handle] - p) / axis).real
+            points[handle] = p + axis * max(length, radius * 0.22)
+            points[anchor] = p
+            points[corner] = p - axis * radius
+    else:
+        # Tight hooks cannot fit a full circle without folding back on themselves.
+        for (_, anchor, corner, direction), depth in zip(sides, depths):
+            points[anchor] = points[corner] + direction * depth
+            points[corner] = points[anchor] - direction * radius * 0.81
 
 
 def shape_terminals(points, on, stem):
@@ -72,15 +105,7 @@ def shape_terminals(points, on, stem):
         ):
             continue
         if not on[before] and not on[after]:
-            # Curved tails have little room between the tip and the bowl.
-            # Keep a short transition into the cap on both sides.
-            for side, corner, anchor, handle, direction in (
-                (a, left, start, before, u),
-                (b, right, end, after, v),
-            ):
-                depth = min(radius * 0.9, abs(points[handle] - side) * 0.68)
-                points[anchor] = side + direction * depth
-                points[corner] = points[anchor] - direction * radius * 0.79
+            round_tip(points, indices, radius, u, v)
         elif on[before] and on[after]:
             # The inside of a spur must stop before it meets the bowl.
             run = abs(points[before] - a), abs(points[after] - b)
@@ -101,9 +126,31 @@ def shape_terminals(points, on, stem):
         points[first] = points[last] = (points[left] + points[right]) / 2
 
 
+def expand_corners(points, on):
+    """Increase corner radii along straight edges without moving the edges."""
+    n = len(points)
+    original = points.copy()
+    for i, corner in enumerate(original):
+        if on[i] or not all(on[(i + j) % n] for j in (-2, -1, 1, 2)):
+            continue
+        left, right = i - 1, (i + 1) % n
+        # Reserve space for the corner at the other end of each edge.
+        room = min(
+            abs(original[left] - original[i - 2]),
+            abs(original[right] - original[(i + 2) % n]),
+        )
+        reach = max(abs(points[left] - corner), abs(points[right] - corner))
+        if room < 3 or reach < 5:
+            continue
+        growth = min(RADIUS_INCREASE, room / (3 * reach))
+        for j in (left, right):
+            points[j] += (points[j] - corner) * growth
+
+
 def round_contour(points, on, inset, stem):
     n = len(points)
     shape_terminals(points, on, stem)
+    expand_corners(points, on)
 
     for i, b in enumerate(points):
         a, c = points[i - 1], points[(i + 1) % n]
@@ -395,7 +442,7 @@ def space_terminals(font):
 def build(source, output):
     font = TTFont(BytesIO(source), recalcTimestamp=False)
     glyf = font["glyf"]
-    inset = font["OS/2"].usWeightClass / 100 + 6
+    inset = (font["OS/2"].usWeightClass / 100 + 6) * (1 + RADIUS_INCREASE)
     stem = glyf["dotlessi"].coordinates[7][0] - glyf["dotlessi"].coordinates[4][0]
     draw_f_shoulder(glyf["f"])
     add_features(font, stem)
@@ -409,11 +456,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.301
+    font["head"].fontRevision = 2.302
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.301" if record.nameID == 5 else "2.301;" + record.toUnicode()
+                "Version 2.302" if record.nameID == 5 else "2.302;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
