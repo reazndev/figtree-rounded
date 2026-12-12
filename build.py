@@ -143,17 +143,15 @@ def smooth(glyph, inset, stem):
 
 
 def hooked_f(glyf):
-    """Fit the dotless j tail to the f stem at the baseline."""
+    """Rotate the shoulder halfway between the baseline and the x-height."""
     f = deepcopy(glyf["f"])
-    j = glyf["uni0237"]
-    top = next(i for i, (_, y) in enumerate(j.coordinates) if y == 500)
-    dx = f.coordinates[10][0] - j.coordinates[top][0]
-    tail = [(x + dx, y) for x, y in j.coordinates]
-    # Replace the cap at the top of j with the crossbar and shoulder of f.
-    f.coordinates = GlyphCoordinates(
-        tail[: top - 1] + f.coordinates[3:-3] + tail[top + 5 :]
-    )
-    f.flags = j.flags[: top - 1] + f.flags[3:-3] + j.flags[top + 5 :]
+    points = f.coordinates
+    # The two stem edges swap sides under rotation, including in italics.
+    right = next(i for i in range(11, len(points)) if points[i][1] == 500)
+    dx = points[1][0] + points[right][0]
+    tail = [(dx - x, 500 - y) for x, y in points[11:right]]
+    f.coordinates = GlyphCoordinates(points[3:-3] + tail)
+    f.flags = f.flags[3:-3] + f.flags[11:right]
     f.endPtsOfContours = [len(f.coordinates) - 1]
     return f
 
@@ -360,11 +358,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.2
+    font["head"].fontRevision = 2.201
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.200" if record.nameID == 5 else "2.200;" + record.toUnicode()
+                "Version 2.201" if record.nameID == 5 else "2.201;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

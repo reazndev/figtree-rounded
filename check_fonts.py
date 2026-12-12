@@ -53,6 +53,38 @@ def check_spacing(font, shaper):
             assert overlap.area < 1, (pair, features)
 
 
+def check_hooks(font):
+    glyf = font["glyf"]
+
+    def points(name):
+        glyph = glyf[name]
+        return [
+            (x, y, flag & 1) for (x, y), flag in zip(glyph.coordinates, glyph.flags)
+        ]
+
+    # Exclude the small fillets where the shoulder joins the crossbar.
+    top = [point for point in points("f") if point[1] > 500]
+    tail = [point for point in points("f.ss03") if point[1] < 0]
+    shoulder = top[1 : 1 + len(tail)]
+    assert len(shoulder) == len(tail) > 0
+    dx = shoulder[0][0] + tail[0][0]
+    assert tail == [(dx - x, 500 - y, flag) for x, y, flag in shoulder]
+    for name in font.getGlyphOrder():
+        if not name.endswith(".ss03"):
+            continue
+        outline_points = points(name)
+        offset = 0
+        for letter in name.split(".")[0].split("_"):
+            if letter == "f":
+                for curve in (shoulder, tail):
+                    translated = [(x + offset, y, flag) for x, y, flag in curve]
+                    start = outline_points.index(translated[0])
+                    assert outline_points[start : start + len(curve)] == translated, (
+                        name
+                    )
+            offset += font["hmtx"][letter][0]
+
+
 def check(path, original):
     ots.sanitize(str(path), check=True, capture_output=True)
     font = TTFont(path)
@@ -70,6 +102,7 @@ def check(path, original):
     font.flavor = None
     font.save(data)
     shaper = hb.Font(hb.Face(data.getvalue()))
+    check_hooks(font)
     check_spacing(font, shaper)
     for letter, tag in (("f", "ss03"), ("j", "ss04"), ("ȷ", "ss04"), ("ĵ", "ss04")):
         base = font.getBestCmap()[ord(letter)]
