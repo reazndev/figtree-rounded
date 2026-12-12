@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from io import BytesIO
-from math import asin, ceil, cos, pi, radians, sin, sqrt
+from math import asin, ceil, cos, pi, radians, sin, sqrt, tan
 from pathlib import Path
 from string import ascii_letters
 from subprocess import check_output
@@ -189,6 +189,55 @@ def smooth(glyph, inset, stem):
     glyph.coordinates, glyph.flags, glyph.endPtsOfContours = coords, flags, ends
 
 
+def sweep(point, x, y, r, start, stop):
+    # Each quadratic control lies at the intersection of its two tangents.
+    count = ceil(abs(stop - start) / (pi / 8))
+    step = (stop - start) / count
+    scale = 1 / cos(step / 2)
+    for i in range(count):
+        angle = start + (i + 1) * step
+        mid = angle - step / 2
+        point(x + r * scale * cos(mid), y + r * scale * sin(mid), 0)
+        point(x + r * cos(angle), y + r * sin(angle), 1)
+
+
+def draw_s_ends(glyph, slope):
+    """Give each end of s one circular spine from the bowl to the tip."""
+    coords, flags = list(glyph.coordinates), glyph.flags
+    anchors = [i for i, flag in enumerate(flags) if flag & 1]
+    top = max(range(len(anchors)), key=lambda i: coords[anchors[i]][1])
+
+    def draw_end(index, sign):
+        start, outer, _, inner, end = anchors[index : index + 5]
+        x, y = coords[start]
+        cap = sign * (y - coords[end][1]) / 2
+        # Lay out the bottom as a rotated top and undo the italic shear.
+        cx = (x + coords[end][0]) / 2
+        cy = y - sign * cap
+        drop = sign * (cy - (coords[outer][1] + coords[inner][1]) / 2)
+        reach = sign * ((coords[outer][0] + coords[inner][0]) / 2 - cx) + slope * drop
+        radius = (reach**2 + drop**2) / (2 * drop)
+        angle = asin(1 - drop / radius)
+        curve, kinds = [], bytearray()
+
+        def point(dx, dy, on):
+            curve.append((round(cx + sign * (dx + slope * dy)), round(cy + sign * dy)))
+            kinds.append(on)
+
+        point(0, cap, 1)
+        sweep(point, 0, -radius, radius + cap, pi / 2, angle)
+        sweep(point, reach, -drop, cap, angle, angle - pi)
+        sweep(point, 0, -radius, radius - cap, angle, pi / 2)
+        coords[start : end + 1] = curve
+        flags[start : end + 1] = kinds
+
+    # Work backwards so the lower end's indices stay valid.
+    draw_end(top, 1)
+    draw_end(0, -1)
+    glyph.coordinates = GlyphCoordinates(coords)
+    glyph.endPtsOfContours = [len(coords) - 1]
+
+
 def shoulder_end(points):
     # Point 11 starts the shoulder above the left edge of the crossbar.
     return next(i for i in range(11, len(points)) if points[i][1] == 500)
@@ -215,24 +264,20 @@ def draw_f_shoulder(f):
         coords.append((round(x + slope * (y - 500)), round(y)))
         flags.append(on)
 
-    def sweep(x, y, r, start, stop):
-        # Each quadratic control lies at the intersection of its two tangents.
-        count = ceil(abs(stop - start) / (pi / 8))
-        step = (stop - start) / count
-        scale = 1 / cos(step / 2)
-        for i in range(count):
-            angle = start + (i + 1) * step
-            mid = angle - step / 2
-            point(x + r * scale * cos(mid), y + r * scale * sin(mid), 0)
-            point(x + r * cos(angle), y + r * sin(angle), 1)
-
     point(left, cy, 1)
     angle = pi / 2 - turn
-    sweep(cx, cy, radius + stem, pi, pi / 2)
-    sweep(cx, cy, radius + stem, pi / 2, angle)
-    sweep(cx + radius * cos(angle), cy + radius * sin(angle), stem, angle, angle - pi)
-    sweep(cx, cy, radius - stem, angle, pi / 2)
-    sweep(cx, cy, radius - stem, pi / 2, pi)
+    sweep(point, cx, cy, radius + stem, pi, pi / 2)
+    sweep(point, cx, cy, radius + stem, pi / 2, angle)
+    sweep(
+        point,
+        cx + radius * cos(angle),
+        cy + radius * sin(angle),
+        stem,
+        angle,
+        angle - pi,
+    )
+    sweep(point, cx, cy, radius - stem, angle, pi / 2)
+    sweep(point, cx, cy, radius - stem, pi / 2, pi)
 
     f.coordinates = GlyphCoordinates(points[:11] + coords + points[right:])
     f.flags = f.flags[:11] + flags + f.flags[right:]
@@ -452,15 +497,17 @@ def build(source, output):
             base = name.split(".")[0]
             letter = base in {*ascii_letters, "uni0237"} or "_" in name
             smooth(glyph, inset, stem if letter else None)
+    for name in ("s", "S"):
+        draw_s_ends(glyf[name], tan(radians(-font["post"].italicAngle)))
     for name, glyph in glyf.items():
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.302
+    font["head"].fontRevision = 2.303
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.302" if record.nameID == 5 else "2.302;" + record.toUnicode()
+                "Version 2.303" if record.nameID == 5 else "2.303;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
