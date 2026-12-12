@@ -123,6 +123,14 @@ def check(path, original):
                     *shape(shaper, prefix, features),
                     "l",
                 ]
+    for text, count in (("Th", 1), ("Qu", 3), ("ij", 4), ("rr", 1)):
+        name = "_".join(text)
+        assert shape(shaper, text, {}) == list(text)
+        assert shape(shaper, text, {"dlig": True}) == [name]
+        assert contours(font, name) == count, name
+        assert font["hmtx"][name][0] == sum(font["hmtx"][ch][0] for ch in text)
+    assert shape(shaper, "ij", {"dlig": True, "ss04": True}) == ["i_j.ss04"]
+    assert contours(font, "i_j.ss04") == 4
     for text in LIGATURES + DISCRETIONARY:
         name = "_".join(text)
         options = {"dlig": True} if text in DISCRETIONARY else {}

@@ -16,7 +16,8 @@ from fontTools.otlLib.builder import (
 )
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otTables
-from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
+from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
+from fontTools.ttLib.tables.ttProgram import Program
 from fontTools.varLib.featureVars import sortFeatureList
 
 RADIUS_INCREASE = 0.12
@@ -368,9 +369,126 @@ def flagged_j(glyf, name, extension):
     return glyph
 
 
-def join_letters(font, letters, hooked=False):
+def glyph_contours(glyf, name, offset=0):
+    coords, ends, flags = glyf[name].getCoordinates(glyf)
+    points = [(x + offset, y, flag & 1) for (x, y), flag in zip(coords, flags)]
+    return [points[a + 1 : b + 1] for a, b in zip([-1, *ends], ends)]
+
+
+def from_contours(contours):
+    glyph = Glyph()
+    glyph.program = Program()
+    glyph.coordinates = GlyphCoordinates()
+    glyph.flags = bytearray()
+    glyph.endPtsOfContours = []
+    for contour in contours:
+        for x, y, flag in contour:
+            glyph.coordinates.append((x, y))
+            glyph.flags.append(flag)
+        glyph.endPtsOfContours.append(len(glyph.coordinates) - 1)
+    glyph.numberOfContours = len(contours)
+    return glyph
+
+
+def stem_at(stem, y):
+    # Intersect the left edge of the upright or italic stem with the crossbar.
+    x, base, _ = stem[2]
+    slope = (stem[3][0] - x) / (stem[3][1] - base)
+    return (x + slope * (y - base), y, 1)
+
+
+def horizontal_cap(x, y, radius, direction):
+    points = [(x, y, 1)]
+    center = y - direction * radius
+    sweep(
+        lambda a, b, flag: points.append((a, b, flag)),
+        x,
+        center,
+        radius,
+        direction * pi / 2,
+        direction * pi / 2 - pi,
+    )
+    return points
+
+
+def join_th(first, second):
+    (t,), (h,) = first, second
+    return [t[:10] + h[6:] + h[:3] + [stem_at(h, t[16][1])] + t[16:]]
+
+
+def join_rr(first, second):
+    (r,), (other,) = first, second
+    # Carry the first shoulder into the second stem at its original thickness.
+    return [r[:13] + other[6:] + other[:3] + [stem_at(other, r[17][1])] + r[17:]]
+
+
+def join_ij(first, second):
+    j, dot = sorted(second, key=lambda c: min(y for _, y, _ in c))
+    stem = min(first, key=lambda c: min(y for _, y, _ in c))
+    # Turn the stem through a quarter circle before reaching under the i.
+    left = next(i for i, (_, y, _) in enumerate(j) if y == 500) - 2
+    right = max(i for i, (_, _, on) in enumerate(j) if on)
+    x, y, _ = j[left]
+    slope = (j[left + 1][0] - x) / (j[left + 1][1] - y)
+    width = j[right][0] - x - slope * (j[right][1] - y)
+    bottom = j[0][1]
+    cy = 0
+    outer = cy - bottom
+    inner = outer - width
+    cx = x + slope * (cy - y) - inner
+    tip = (stem[0][0] + stem[-1][0]) / 2
+    hook = horizontal_cap(tip, bottom, width / 2, -1)
+
+    def point(px, py, flag):
+        hook.append((px + slope * (py - cy), py, flag))
+
+    point(cx, cy - inner, 1)
+    sweep(point, cx, cy, inner, -pi / 2, 0)
+    hook.extend(j[left + 1 : right])
+    point(cx + outer, cy, 1)
+    sweep(point, cx, cy, outer, 0, -pi / 2)
+    return [*first, hook, dot]
+
+
+def join_qu(first, second):
+    bowl, counter = first
+    (u,) = second
+    # Continue both edges of Q's diagonal along their tangents, then level out under u.
+    low, high = bowl[3], bowl[-4]
+
+    def tangent(p, q, y):
+        return (p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1]), y, 0)
+
+    top = -62
+    thickness = (high[0] - low[0] + high[1] - low[1]) / sqrt(2)
+    bottom = top - thickness
+    x = u[0][0]
+    cap = horizontal_cap(x, top, thickness / 2, 1)
+    return [
+        bowl[3:-3]
+        + [tangent(high, bowl[-3], top)]
+        + cap
+        + [tangent(low, bowl[2], bottom)],
+        counter,
+        u,
+    ]
+
+
+STYLISTIC = {"Th": join_th, "Qu": join_qu, "ij": join_ij, "rr": join_rr}
+
+
+def join_letters(font, letters, hooked=False, flagged=False):
     """Walk across the tops of the joined bars, then back along their bases."""
     glyf = font["glyf"]
+    if letters in STYLISTIC:
+        a, b = letters
+        if flagged:
+            b += ".ss04"
+        width = font["hmtx"][a][0]
+        contours = STYLISTIC[letters](
+            glyph_contours(glyf, a), glyph_contours(glyf, b, width)
+        )
+        return from_contours(contours), width + font["hmtx"][b][0]
     bottom = (
         glyf["t"].coordinates[4][1]
         if letters[0] == "t"
@@ -379,9 +497,8 @@ def join_letters(font, letters, hooked=False):
     upper, lower, dot = [], [], []
     width = 0
     for pos, letter in enumerate(letters):
-        glyph = glyf["f.ss03" if hooked and letter == "f" else letter]
-        coords, ends, flags = glyph.getCoordinates(glyf)
-        points = [(x + width, y, flag & 1) for (x, y), flag in zip(coords, flags)]
+        name = "f.ss03" if hooked and letter == "f" else letter
+        points, *extra = glyph_contours(glyf, name, width)
         if letter in "ft":
             # Each end of the original bar has six points between the stem edges.
             left = next(
@@ -404,22 +521,13 @@ def join_letters(font, letters, hooked=False):
             lower.append(points[right + 7 :] + (points[: left - 6] if pos else []))
         else:
             # The final i keeps its right side. Split the left stem at the bar.
-            x, y, _ = points[2]
-            slope = (points[3][0] - x) / (points[3][1] - y)
-            dot = points[ends[0] + 1 :]
-            upper.extend(points[6 : ends[0] + 1] + points[:3])
-            upper.append((x + slope * (bottom - y), bottom, 1))
+            dot = extra
+            upper.extend(points[6:] + points[:3])
+            upper.append(stem_at(points, bottom))
         width += font["hmtx"][letter][0]
 
     contour = upper + [point for portion in reversed(lower) for point in portion]
-    joined = deepcopy(glyf["f"])
-    joined.coordinates = GlyphCoordinates([(x, y) for x, y, _ in contour + dot])
-    joined.flags = bytearray(flag for _, _, flag in contour + dot)
-    joined.endPtsOfContours = [len(contour) - 1]
-    if dot:
-        joined.endPtsOfContours.append(len(contour) + len(dot) - 1)
-    joined.numberOfContours = len(joined.endPtsOfContours)
-    return joined, width
+    return from_contours([contour, *dot]), width
 
 
 def register(font, tag, subtable, title=None):
@@ -465,12 +573,15 @@ def add_features(font, stem):
         )
 
     # Match fft before the standard ff lookup consumes its first two letters.
-    for tag, sequences in (("dlig", DISCRETIONARY), ("liga", LIGATURES)):
+    for tag, sequences in (("dlig", (*DISCRETIONARY, *STYLISTIC)), ("liga", LIGATURES)):
         substitutions = {}
         for text in sequences:
             name = "_".join(text)
             add(name, *join_letters(font, text), kind=2)
             substitutions[tuple(text)] = name
+            if text == "ij":
+                flags[name] = name + ".ss04"
+                add(flags[name], *join_letters(font, text, flagged=True), kind=2)
             if "f" in text:
                 hooks[name] = name + ".ss03"
                 add(hooks[name], *join_letters(font, text, hooked=True), kind=2)
@@ -541,11 +652,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.306
+    font["head"].fontRevision = 2.307
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.306" if record.nameID == 5 else "2.306;" + record.toUnicode()
+                "Version 2.307" if record.nameID == 5 else "2.307;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

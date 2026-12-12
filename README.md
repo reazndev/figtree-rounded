@@ -8,12 +8,12 @@ Six weights from Light to ExtraBold, each with an italic. Use `fonts/ttf` for de
 
 ## Letter styles and ligatures
 
-Try "lifting", "outfit" and "setting" with discretionary ligatures on and off.
+Try "The", "Quiet", "vrij" and "arrow" with discretionary ligatures on and off.
 
 | OpenType setting | Effect | Default |
 | --- | --- | --- |
 | `liga` | Joins fi, ff and ffi | On |
-| `dlig` | Joins ft, fft, tt, tf, ti, tti, fti and tfi | Off |
+| `dlig` | Joins ft, fft, tt, tf, ti, tti, fti, tfi, Th, Qu, ij and rr | Off |
 | `ss03` | Gives f a leftward hook below the baseline, including in ligatures | Off |
 | `ss04` | Adds a short rightward stroke at the top of j, ȷ and ĵ | Off |
 
