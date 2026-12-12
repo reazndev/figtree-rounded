@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from io import BytesIO
-from math import asin, ceil, cos, pi, radians, sin, sqrt, tan
+from math import asin, atan2, ceil, cos, pi, radians, sin, sqrt, tan
 from pathlib import Path
 from string import ascii_letters
 from subprocess import check_output
@@ -432,11 +432,13 @@ def join_ij(first, second):
     slope = (j[left + 1][0] - x) / (j[left + 1][1] - y)
     width = j[right][0] - x - slope * (j[right][1] - y)
     bottom = j[0][1]
-    cy = 0
-    outer = cy - bottom
+    tip = (stem[0][0] + stem[-1][0]) / 2
+    # Leave room for the cap even when the italic stem leans over the i.
+    room = x + slope * (bottom - y) - tip
+    outer = min(-bottom, room + width - 12)
+    cy = bottom + outer
     inner = outer - width
     cx = x + slope * (cy - y) - inner
-    tip = (stem[0][0] + stem[-1][0]) / 2
     hook = horizontal_cap(tip, bottom, width / 2, -1)
 
     def point(px, py, flag):
@@ -448,6 +450,29 @@ def join_ij(first, second):
     point(cx + outer, cy, 1)
     sweep(point, cx, cy, outer, 0, -pi / 2)
     return [*first, hook, dot]
+
+
+def curved_q_counter(counter):
+    """Bend the inner end of the diagonal back to a horizontal tangent."""
+    start = next(i for i in range(1, len(counter)) if counter[i][2])
+    end = start + 7
+    x, y, _ = counter[start]
+    dx, dy = counter[end][0] - x, counter[end][1] - y
+    angle = atan2(dy, dx)
+    width = abs(complex(dx, dy))
+    # Give the heavier strokes more clearance above the bottom of the bowl.
+    radius = max(150, 1.45 * width)
+    inner = radius - width / 2
+    cx, cy = x - inner * cos(angle), y - inner * sin(angle)
+    bend = []
+
+    def point(a, b, flag):
+        bend.append((a, b, flag))
+
+    sweep(point, cx, cy, inner, angle, pi / 2)
+    sweep(point, cx, cy + radius, width / 2, -pi / 2, -3 * pi / 2)
+    sweep(point, cx, cy, inner + width, pi / 2, angle)
+    return counter[: start + 1] + bend + counter[end + 1 :]
 
 
 def join_qu(first, second):
@@ -469,7 +494,7 @@ def join_qu(first, second):
         + [tangent(high, bowl[-3], top)]
         + cap
         + [tangent(low, bowl[2], bottom)],
-        counter,
+        curved_q_counter(counter),
         u,
     ]
 
@@ -484,7 +509,7 @@ def join_letters(font, letters, hooked=False, flagged=False):
         a, b = letters
         if flagged:
             b += ".ss04"
-        width = font["hmtx"][a][0]
+        width = font["hmtx"][a][0] - {"rr": 76, "ij": 52}.get(letters, 0)
         contours = STYLISTIC[letters](
             glyph_contours(glyf, a), glyph_contours(glyf, b, width)
         )
@@ -652,11 +677,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.307
+    font["head"].fontRevision = 2.308
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.307" if record.nameID == 5 else "2.307;" + record.toUnicode()
+                "Version 2.308" if record.nameID == 5 else "2.308;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

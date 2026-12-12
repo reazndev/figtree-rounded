@@ -128,7 +128,11 @@ def check(path, original):
         assert shape(shaper, text, {}) == list(text)
         assert shape(shaper, text, {"dlig": True}) == [name]
         assert contours(font, name) == count, name
-        assert font["hmtx"][name][0] == sum(font["hmtx"][ch][0] for ch in text)
+        original_width = sum(font["hmtx"][ch][0] for ch in text)
+        if text in ("rr", "ij"):
+            assert font["hmtx"][name][0] < original_width
+        else:
+            assert font["hmtx"][name][0] == original_width
     assert shape(shaper, "ij", {"dlig": True, "ss04": True}) == ["i_j.ss04"]
     assert contours(font, "i_j.ss04") == 4
     for text in LIGATURES + DISCRETIONARY:
