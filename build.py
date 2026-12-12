@@ -7,6 +7,7 @@ from pathlib import Path
 from string import ascii_letters
 from subprocess import check_output
 
+from fontTools.cu2qu.cu2qu import curve_to_quadratic
 from fontTools.otlLib.builder import (
     buildLigatureSubstSubtable,
     buildLookup,
@@ -142,12 +143,83 @@ def smooth(glyph, inset, stem):
     glyph.coordinates, glyph.flags, glyph.endPtsOfContours = coords, flags, ends
 
 
+def shoulder_end(points):
+    # Point 11 starts the shoulder above the left edge of the crossbar.
+    return next(i for i in range(11, len(points)) if points[i][1] == 500)
+
+
+def draw_f_shoulder(f):
+    """Sweep the shoulder down into a round tip tangent to both sides."""
+    points = f.coordinates
+    right = shoulder_end(points)
+    left_x, outer_y = points[11]
+    right_x, inner_y = points[right - 1]
+    slope = (left_x - points[10][0]) / (outer_y - 500)
+
+    # Draw upright, then restore the stem's slant.
+    def upright(x, y):
+        return complex(x - slope * (y - 500), y)
+
+    start, end = upright(left_x, outer_y), upright(right_x, inner_y)
+    shoulder = [upright(x, y) for x, y in points[11:right]]
+    peak = max(
+        (p for p, flag in zip(shoulder, f.flags[11:right]) if flag & 1),
+        key=lambda p: p.imag,
+    )
+    inside = max(shoulder[-3:], key=lambda p: p.imag)
+    thickness = peak.imag - inside.imag
+    radius = min(thickness * 0.46, 44 + thickness * 0.105)
+    # Leave a wider opening in the lighter weights.
+    center = complex(max(p.real for p in shoulder) - radius, 637 - thickness * 0.26)
+    normal = complex(0.92, sqrt(1 - 0.92**2))
+    tangent = normal * -1j
+    outer, inner = center + normal * radius, center - normal * radius
+    crown = complex(peak.real - 17, peak.imag)
+    # Keep the inner curve rising into the arch even in Black.
+    rise = max(12, inside.imag - inner.imag)
+    bowl = complex(max(end.real + 16, inner.real - 1.1 * rise), inner.imag + rise)
+    coords, flags = [], bytearray()
+
+    def curve(a, b, c, d):
+        spline = curve_to_quadratic([(p.real, p.imag) for p in (a, b, c, d)], 0.35)
+        coords.extend(spline[1:])
+        flags.extend([0] * (len(spline) - 2) + [1])
+
+    coords.append((start.real, start.imag))
+    flags.append(1)
+    curve(
+        start,
+        start + 0.58j * (crown.imag - start.imag),
+        crown - 0.56 * (crown.real - start.real),
+        crown,
+    )
+    length = abs(outer - crown) * 0.36
+    curve(crown, crown + length, outer - tangent * length, outer)
+    tip = center + tangent * radius
+    handle = radius * 0.552285
+    curve(outer, outer + tangent * handle, tip + normal * handle, tip)
+    curve(tip, tip - normal * handle, inner + tangent * handle, inner)
+    length = abs(inner - bowl) * 0.37
+    curve(inner, inner - tangent * length, bowl + length, bowl)
+    curve(
+        bowl,
+        bowl - 0.56 * (bowl.real - end.real),
+        end + 0.58j * (bowl.imag - end.imag),
+        end,
+    )
+
+    arc_points = [(round(x + slope * (y - 500)), round(y)) for x, y in coords]
+    f.coordinates = GlyphCoordinates(points[:11] + arc_points + points[right:])
+    f.flags = f.flags[:11] + flags + f.flags[right:]
+    f.endPtsOfContours = [len(f.coordinates) - 1]
+
+
 def hooked_f(glyf):
     """Rotate the shoulder halfway between the baseline and the x-height."""
     f = deepcopy(glyf["f"])
     points = f.coordinates
     # The two stem edges swap sides under rotation, including in italics.
-    right = next(i for i in range(11, len(points)) if points[i][1] == 500)
+    right = shoulder_end(points)
     dx = points[1][0] + points[right][0]
     tail = [(dx - x, 500 - y) for x, y in points[11:right]]
     f.coordinates = GlyphCoordinates(points[3:-3] + tail)
@@ -347,6 +419,7 @@ def build(source, output):
     glyf = font["glyf"]
     inset = font["OS/2"].usWeightClass / 100 + 6
     stem = glyf["dotlessi"].coordinates[7][0] - glyf["dotlessi"].coordinates[4][0]
+    draw_f_shoulder(glyf["f"])
     add_features(font, stem)
     space_terminals(font)
     for name, glyph in glyf.items():
@@ -358,11 +431,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.201
+    font["head"].fontRevision = 2.202
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.201" if record.nameID == 5 else "2.201;" + record.toUnicode()
+                "Version 2.202" if record.nameID == 5 else "2.202;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
