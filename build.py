@@ -1,13 +1,19 @@
 """Build the static family from the last complete set of rounded outlines."""
 
+from copy import deepcopy
 from io import BytesIO
 from math import sqrt
 from pathlib import Path
+from string import ascii_letters
 from subprocess import check_output
 
-import pathops
-from fontTools.otlLib.builder import buildLigatureSubstSubtable, buildLookup
-from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.otlLib.builder import (
+    buildLigatureSubstSubtable,
+    buildLookup,
+    buildPairPosGlyphs,
+    buildSingleSubstSubtable,
+    buildValue,
+)
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
@@ -15,13 +21,14 @@ from fontTools.varLib.featureVars import sortFeatureList
 
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
+DISCRETIONARY = ("ft", "fft", "tt", "tf")
 LIGATURES = ("ffi", "ffl", "ff", "fi", "fl")
 
 
-def arc(a, b, c):
+def arc(a, b, c, cap=False):
     """Split a circular conic at its midpoint, preserving both tangents."""
     u, v = a - b, c - b
-    if min(abs(u), abs(v)) < 5 or abs(abs(u) - abs(v)) > 2:
+    if min(abs(u), abs(v)) < 5 or (not cap and abs(abs(u) - abs(v)) > 2):
         return [b]
     cosine = (u * v.conjugate()).real / (abs(u) * abs(v))
     if not -0.83 < cosine < 0.94:
@@ -36,35 +43,75 @@ def arc(a, b, c):
     return arc(a, left, mid) + arc(mid, right, c)
 
 
-def round_contour(points, on, inset):
+def shape_terminals(points, on, stem):
+    """Find the pair of rounded corners at the end of a stroke."""
     n = len(points)
-    # Let opposing quarter circles meet at the middle of a short flat cap.
     for i in range(n):
-        j = (i + 1) % n
-        if not (on[i] and on[j] and not on[i - 1] and not on[(j + 1) % n]):
+        indices = [(i + k) % n for k in range(-3, 5)]
+        before, start, left, first, last, right, end, after = indices
+        if [on[k] for k in indices[1:-1]] != [1, 0, 1, 1, 0, 1]:
             continue
-        a, b = points[i - 1], points[(j + 1) % n]
+        a, b = points[left], points[right]
         span = abs(b - a)
-        if not 0 < abs(points[i] - points[j]) < span * 0.24:
+        u, v = points[start] - a, points[end] - b
+        if not span or min(abs(u), abs(v)) < 3:
             continue
-        ends = (i - 2, (j + 2) % n)
-        if not all(on[k] for k in (*ends, i - 3, (j + 3) % n)):
+        u, v = u / abs(u), v / abs(v)
+        if abs(u - v) > 0.38 or ((b - a) / u).imag < span * 0.65:
             continue
-        u, v = points[ends[0]] - a, points[ends[1]] - b
-        if min(abs(u), abs(v)) < 5 or abs(u / abs(u) - v / abs(v)) > 0.05:
+        radius = span / 2
+        # Only close short flats on symbols and smaller auxiliary forms.
+        full_size = stem and 0.55 * stem <= span <= 1.45 * stem
+        if not full_size and (
+            not on[before]
+            or not on[after]
+            or abs(u - v) > 0.05
+            or not 0 < abs(points[first] - points[last]) < span * 0.24
+            or abs(((b - a) / u).real) > span * 0.25
+            or min(abs(points[before] - a), abs(points[after] - b)) < span
+        ):
             continue
-        if abs(((b - a) / u).real) > 0.5:
+        if not on[before] and not on[after]:
+            # Curved tails have little room between the tip and the bowl.
+            # Keep a short transition into the cap on both sides.
+            for side, corner, anchor, handle, direction in (
+                (a, left, start, before, u),
+                (b, right, end, after, v),
+            ):
+                depth = min(radius * 0.9, abs(points[handle] - side) * 0.68)
+                points[anchor] = side + direction * depth
+                points[corner] = points[anchor] - direction * radius * 0.79
+        elif on[before] and on[after]:
+            # The inside of a spur must stop before it meets the bowl.
+            run = abs(points[before] - a), abs(points[after] - b)
+            if min(run) < radius * 0.45:
+                continue
+            # Tilt the end of a diagonal stroke to follow its centre line.
+            axis = (u + v) / abs(u + v)
+            tilt = ((b - a) / axis).real / 2
+            if abs(tilt) > radius * 0.28:
+                a += axis * tilt
+                b -= axis * tilt
+                points[left], points[right] = a, b
+                radius = abs(b - a) / 2
+            points[start] = a + u * min(radius, 0.8 * run[0])
+            points[end] = b + v * min(radius, 0.8 * run[1])
+        else:
             continue
-        if min(abs(points[i - 3] - a), abs(points[(j + 3) % n] - b)) < span:
-            continue
-        points[i] = points[j] = (a + b) / 2
-        points[ends[0]] = a + u / abs(u) * span / 2
-        points[ends[1]] = b + v / abs(v) * span / 2
+        points[first] = points[last] = (points[left] + points[right]) / 2
+
+
+def round_contour(points, on, inset, stem):
+    n = len(points)
+    shape_terminals(points, on, stem)
 
     for i, b in enumerate(points):
         a, c = points[i - 1], points[(i + 1) % n]
         if not on[i] and on[i - 1] and on[(i + 1) % n]:
-            yield from ((p, 0) for p in arc(a, b, c))
+            yield from (
+                (p, 0)
+                for p in arc(a, b, c, a == points[i - 2] or c == points[(i + 2) % n])
+            )
         elif on[i] and a != b and b != c:
             # Short fillets keep the counters open, even in Black.
             u, v = a - b, c - b
@@ -79,7 +126,7 @@ def round_contour(points, on, inset):
             yield b, on[i]
 
 
-def smooth(glyph, inset):
+def smooth(glyph, inset, stem):
     coords = GlyphCoordinates()
     flags = bytearray()
     ends = []
@@ -87,7 +134,7 @@ def smooth(glyph, inset):
     for end in glyph.endPtsOfContours:
         points = [complex(x, y) for x, y in glyph.coordinates[start : end + 1]]
         on = [flag & 1 for flag in glyph.flags[start : end + 1]]
-        for point, flag in round_contour(points, on, inset):
+        for point, flag in round_contour(points, on, inset, stem):
             coords.append((round(point.real), round(point.imag)))
             flags.append(flag)
         ends.append(len(coords) - 1)
@@ -95,58 +142,120 @@ def smooth(glyph, inset):
     glyph.coordinates, glyph.flags, glyph.endPtsOfContours = coords, flags, ends
 
 
-def join_letters(font, letters):
+def hooked_f(glyf):
+    """Fit the dotless j tail to the f stem at the baseline."""
+    f = deepcopy(glyf["f"])
+    j = glyf["uni0237"]
+    top = next(i for i, (_, y) in enumerate(j.coordinates) if y == 500)
+    dx = f.coordinates[10][0] - j.coordinates[top][0]
+    tail = [(x + dx, y) for x, y in j.coordinates]
+    # Replace the cap at the top of j with the crossbar and shoulder of f.
+    f.coordinates = GlyphCoordinates(
+        tail[: top - 1] + f.coordinates[3:-3] + tail[top + 5 :]
+    )
+    f.flags = j.flags[: top - 1] + f.flags[3:-3] + j.flags[top + 5 :]
+    f.endPtsOfContours = [len(f.coordinates) - 1]
+    return f
+
+
+def flagged_j(glyf, name, extension):
+    glyph = deepcopy(glyf[name])
+    if glyph.isComposite():
+        glyph.components[0].glyphName = "uni0237.ss04"
+        return glyph
+    points = glyph.coordinates
+    top = next(i for i, (_, y) in enumerate(points) if y == 500)
+    x, y = points[top + 3]
+    slope = (x - points[top + 4][0]) / (y - points[top + 4][1])
+    radius = round((x - points[top][0]) * 0.36)
+    tip = x + extension
+    flag = [
+        (tip - radius, y),
+        (tip, y),
+        (tip - slope * radius, y - radius),
+        (tip - 2 * slope * radius, y - 2 * radius),
+        (tip - radius - 2 * slope * radius, y - 2 * radius),
+        (x - 2 * slope * radius, y - 2 * radius),
+    ]
+    glyph.coordinates = GlyphCoordinates(points[: top + 2] + flag + points[top + 5 :])
+    glyph.flags = (
+        glyph.flags[: top + 2] + bytearray([1, 0, 1, 0, 1, 1]) + glyph.flags[top + 5 :]
+    )
+    glyph.endPtsOfContours[-1] += 3
+    return glyph
+
+
+def join_letters(font, letters, hooked=False):
+    """Walk across the tops of the joined bars, then back along their bases."""
     glyf = font["glyf"]
-    # The f crossbar has the same height as the i stem in every style.
-    f = glyf["f"].coordinates
-    bottom, top = f[3][1], f[10][1]
-    path = pathops.Path()
+    bottom = (
+        glyf["t"].coordinates[4][1]
+        if letters[0] == "t"
+        else glyf["f"].coordinates[3][1]
+    )
+    upper, lower, dot = [], [], []
     width = 0
-    left = None
-    for letter in letters:
-        coords, _, _ = glyf[letter].getCoordinates(glyf)
-        part = pathops.Path()
-        glyf[letter].draw(part.getPen(font.getGlyphSet()), glyf)
-        path.addPath(part.transform(1, 0, 0, 1, width, 0))
-        slope = (coords[3][0] - coords[2][0]) / (coords[3][1] - coords[2][1])
-        if left is not None:
-            # Join the previous f to the next stem, following the italic slant.
-            if letter == "i":
-                x = width + (coords[4][0] + coords[7][0]) / 2
+    for pos, letter in enumerate(letters):
+        glyph = glyf["f.ss03" if hooked and letter == "f" else letter]
+        coords, ends, flags = glyph.getCoordinates(glyf)
+        points = [(x + width, y, flag & 1) for (x, y), flag in zip(coords, flags)]
+        if letter in "ft":
+            # Each end of the original bar has six points between the stem edges.
+            left = next(
+                i
+                for i in range(1, len(points))
+                if points[i][1] == 500
+                and points[i - 1][1] == 500
+                and points[i + 1][1] > 500
+            )
+            right = next(
+                i
+                for i in range(left + 1, len(points))
+                if points[i][1] == 500 and points[i + 1][1] == 500
+            )
+            for i in (left - 7, left - 6, left - 5, right + 5, right + 6, right + 7):
+                points[i] = points[i][0], bottom, points[i][2]
+            start = left if pos else 0
+            stop = right + 1 if pos + 1 < len(letters) else right + 7
+            upper.extend(points[start:stop])
+            lower.append(points[right + 7 :] + (points[: left - 6] if pos else []))
+        else:
+            # The last i or l keeps its right side. Split the left stem at the bar.
+            x, y, _ = points[2]
+            slope = (points[3][0] - x) / (points[3][1] - y)
+            if letter == "l":
+                upper.append((x + slope * (500 - y), 500, 1))
+                upper.extend(points[3:6])
             else:
-                x = width + coords[3][0] + slope * (top - coords[3][1]) + 12
-            path.moveTo(left, top)
-            path.lineTo(x, top)
-            path.lineTo(x - slope * (top - bottom), bottom)
-            path.lineTo(left - slope * (top - bottom), bottom)
-            path.close()
-        left = width + f[10][0] + 12
+                dot = points[ends[0] + 1 :]
+            upper.extend(points[6 : ends[0] + 1] + points[:3])
+            upper.append((x + slope * (bottom - y), bottom, 1))
         width += font["hmtx"][letter][0]
-    pen = TTGlyphPen(None)
-    pathops.simplify(path, clockwise=True).draw(pen)
-    return pen.glyph(), width
+
+    contour = upper + [point for portion in reversed(lower) for point in portion]
+    joined = deepcopy(glyf["f"])
+    joined.coordinates = GlyphCoordinates([(x, y) for x, y, _ in contour + dot])
+    joined.flags = bytearray(flag for _, _, flag in contour + dot)
+    joined.endPtsOfContours = [len(contour) - 1]
+    if dot:
+        joined.endPtsOfContours.append(len(contour) + len(dot) - 1)
+    joined.numberOfContours = len(joined.endPtsOfContours)
+    return joined, width
 
 
-def add_ligatures(font):
-    substitutions = {}
-    for letters in LIGATURES:
-        name = "_".join(letters)
-        glyph, width = join_letters(font, letters)
-        font["glyf"][name] = glyph
-        font["hmtx"][name] = width, 0
-        font["GDEF"].table.GlyphClassDef.classDefs[name] = 2
-        substitutions[tuple(letters)] = name
-
-    font.setGlyphOrder(font["glyf"].glyphOrder)
+def register(font, tag, subtable, title=None):
     table = font["GSUB"].table
     record = otTables.FeatureRecord()
-    record.FeatureTag = "liga"
+    record.FeatureTag = tag
     record.Feature = otTables.Feature()
     record.Feature.FeatureParams = None
+    if title:
+        params = otTables.FeatureParamsStylisticSet()
+        params.Version = 0
+        params.UINameID = font["name"].addName(title)
+        record.Feature.FeatureParams = params
     record.Feature.LookupListIndex = [len(table.LookupList.Lookup)]
-    table.LookupList.Lookup.append(
-        buildLookup([buildLigatureSubstSubtable(substitutions)])
-    )
+    table.LookupList.Lookup.append(buildLookup([subtable]))
     for script in table.ScriptList.ScriptRecord:
         for lang in [
             script.Script.DefaultLangSys,
@@ -154,26 +263,108 @@ def add_ligatures(font):
         ]:
             lang.FeatureIndex.append(len(table.FeatureList.FeatureRecord))
     table.FeatureList.FeatureRecord.append(record)
-    sortFeatureList(table)
+
+
+def add_features(font, stem):
+    glyf = font["glyf"]
+
+    def add(name, glyph, width, kind=1):
+        glyf[name] = glyph
+        font["hmtx"][name] = width, 0
+        font["GDEF"].table.GlyphClassDef.classDefs[name] = kind
+
+    hooks = {"f": "f.ss03"}
+    add("f.ss03", hooked_f(glyf), font["hmtx"]["f"][0])
+    flags = {}
+    extension = round(stem * 0.53 + 23)
+    for name in ("uni0237", "j", "jcircumflex"):
+        flags[name] = name + ".ss04"
+        add(
+            flags[name],
+            flagged_j(glyf, name, extension),
+            font["hmtx"][name][0] + extension,
+        )
+
+    # Match fft before the standard ff lookup consumes its first two letters.
+    for tag, sequences in (("dlig", DISCRETIONARY), ("liga", LIGATURES)):
+        substitutions = {}
+        for text in sequences:
+            name = "_".join(text)
+            add(name, *join_letters(font, text), kind=2)
+            substitutions[tuple(text)] = name
+            if "f" in text:
+                hooks[name] = name + ".ss03"
+                add(hooks[name], *join_letters(font, text, hooked=True), kind=2)
+        register(font, tag, buildLigatureSubstSubtable(substitutions))
+    register(font, "ss03", buildSingleSubstSubtable(hooks), "Hooked f")
+    register(font, "ss04", buildSingleSubstSubtable(flags), "Flagged j")
+    font.setGlyphOrder(glyf.glyphOrder)
+    sortFeatureList(font["GSUB"].table)
+
+
+def space_terminals(font):
+    """Give projecting tips clearance in ExtraBold and Black."""
+    weight = font["OS/2"].usWeightClass
+    if weight < 800:
+        return
+    pairs = {}
+
+    def space(lefts, rights, amount):
+        adjustment = buildValue({"XAdvance": round(amount * (weight - 700) / 200)})
+        for left in lefts:
+            for right in rights:
+                pairs[left, right] = adjustment, None
+
+    names = font.getGlyphOrder()
+    j_forms = [
+        name for name in names if name.split(".")[0] in ("j", "uni0237", "jcircumflex")
+    ]
+    f_forms = [name for name in names if name == "f" or name.startswith(("f_", "f."))]
+    t_forms = [name for name in names if name == "t" or name.startswith("t_")]
+    space(["q"], j_forms, 55)
+    space(
+        ["r", "racute", "rcaron", "uni0157"],
+        f_forms + t_forms + ["z", "zacute", "zcaron", "zdotaccent"],
+        32,
+    )
+    tails = ["q"]
+    if font["post"].italicAngle:
+        tails.append("j")
+        space(["j"], j_forms, 45)
+        space(["g"], j_forms, 22)
+        space(["f", "f.ss03", "f_f", "f_f.ss03", "t_f", "t_f.ss03"], ["T"], 22)
+    space(tails, [name for name in f_forms if name.endswith(".ss03")], 24)
+    table = font["GPOS"].table
+    kern = next(
+        r.Feature for r in table.FeatureList.FeatureRecord if r.FeatureTag == "kern"
+    )
+    kern.LookupListIndex.append(len(table.LookupList.Lookup))
+    table.LookupList.Lookup.append(
+        buildLookup(buildPairPosGlyphs(pairs, font.getReverseGlyphMap()))
+    )
 
 
 def build(source, output):
     font = TTFont(BytesIO(source), recalcTimestamp=False)
-    add_ligatures(font)
     glyf = font["glyf"]
     inset = font["OS/2"].usWeightClass / 100 + 6
-    for glyph in glyf.values():
+    stem = glyf["dotlessi"].coordinates[7][0] - glyf["dotlessi"].coordinates[4][0]
+    add_features(font, stem)
+    space_terminals(font)
+    for name, glyph in glyf.items():
         if glyph.numberOfContours > 0:
-            smooth(glyph, inset)
+            base = name.split(".")[0]
+            letter = base in {*ascii_letters, "uni0237"} or "_" in name
+            smooth(glyph, inset, stem if letter else None)
     for name, glyph in glyf.items():
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.1
+    font["head"].fontRevision = 2.2
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.100" if record.nameID == 5 else "2.100;" + record.toUnicode()
+                "Version 2.200" if record.nameID == 5 else "2.200;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

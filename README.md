@@ -6,9 +6,26 @@ See it in use at [ruu.by](https://ruu.by).
 
 Seven weights from Light to Black, each with an italic. Use `fonts/ttf` for desktop apps and Figma, and `fonts/woff2` for the web. Licensed under the [SIL Open Font License 1.1](LICENSE), like the original.
 
+## Letter styles and ligatures
+
+Version 2.200 rounds the ends of curved and diagonal strokes. It also adds four optional
+ligatures and two stylistic sets. Try them together in "jiffy", "soft" and "letter".
+
+| OpenType setting | Effect | Default |
+| --- | --- | --- |
+| `liga` | Joins fi, fl, ff, ffi and ffl | On |
+| `dlig` | Joins ft, fft, tt and tf | Off |
+| `ss03` | Gives f a leftward hook below the baseline, including in ligatures | Off |
+| `ss04` | Adds a short rightward stroke at the top of j, ȷ and ĵ | Off |
+
+To enable all three optional settings on the web, use this CSS.
+
+```css
+font-feature-settings: "ss03" 1, "ss04" 1, "dlig" 1;
+```
+
 ## Rebuild the fonts
 
-Version 2.100 rounds the existing outlines and adds standard ligatures for fi, fl, ff, ffi and ffl.
 The build reads the original TTFs from Git commit `7a3540b` so repeated builds never round a
 corner twice. Use a clone with that commit in its history. The build replaces both export folders'
 font files and leaves the separate upright UFO project alone.
