@@ -114,11 +114,13 @@ def check(path, original):
         assert shape(shaper, text, options) == [name], text
         if text in DISCRETIONARY:
             assert name not in shape(shaper, text, {})
+            assert name in shape(shaper, "a" + text + "a", options)
+        assert font["hmtx"][name][0] == sum(font["hmtx"][letter][0] for letter in text)
         if "f" in text:
             assert shape(shaper, text, {**options, "ss03": True}) == [name + ".ss03"]
             assert contours(font, name + ".ss03") == 1 + text.endswith("i"), name
         assert shape(shaper, text, {"liga": False}) == list(text), text
-        assert contours(font, name) == 1 + text.endswith("i"), name
+        assert contours(font, name) == 1 + text.endswith(("i", "p")), name
     return font
 
 
