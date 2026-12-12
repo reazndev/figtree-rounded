@@ -494,7 +494,7 @@ def join_qu(first, second):
         + [tangent(high, bowl[-3], top)]
         + cap
         + [tangent(low, bowl[2], bottom)],
-        curved_q_counter(counter),
+        counter,
         u,
     ]
 
@@ -618,11 +618,28 @@ def add_features(font, stem):
 
 
 def space_terminals(font):
+    weight = font["OS/2"].usWeightClass
+    # The shoulder gets closer to the o as the strokes get heavier.
+    tightening = round(40 - (weight - 300) * 0.06)
+    pairs = {
+        (left, "o"): (buildValue({"XAdvance": -tightening}), None)
+        for left in ("r", "r_r")
+    }
+    if weight >= 800:
+        space_heavy_terminals(font, pairs)
+    table = font["GPOS"].table
+    kern = next(
+        r.Feature for r in table.FeatureList.FeatureRecord if r.FeatureTag == "kern"
+    )
+    kern.LookupListIndex.append(len(table.LookupList.Lookup))
+    table.LookupList.Lookup.append(
+        buildLookup(buildPairPosGlyphs(pairs, font.getReverseGlyphMap()))
+    )
+
+
+def space_heavy_terminals(font, pairs):
     """Give projecting tips clearance in heavy weights."""
     weight = font["OS/2"].usWeightClass
-    if weight < 800:
-        return
-    pairs = {}
 
     def space(lefts, rights, amount):
         adjustment = buildValue({"XAdvance": round(amount * (weight - 700) / 200)})
@@ -649,14 +666,6 @@ def space_terminals(font):
         space(["g"], j_forms, 22)
         space(["f", "f.ss03", "f_f", "f_f.ss03", "t_f", "t_f.ss03"], ["T"], 22)
     space(tails, [name for name in f_forms if name.endswith(".ss03")], 24)
-    table = font["GPOS"].table
-    kern = next(
-        r.Feature for r in table.FeatureList.FeatureRecord if r.FeatureTag == "kern"
-    )
-    kern.LookupListIndex.append(len(table.LookupList.Lookup))
-    table.LookupList.Lookup.append(
-        buildLookup(buildPairPosGlyphs(pairs, font.getReverseGlyphMap()))
-    )
 
 
 def build(source, output):
@@ -664,6 +673,8 @@ def build(source, output):
     glyf = font["glyf"]
     inset = (font["OS/2"].usWeightClass / 100 + 6) * (1 + RADIUS_INCREASE)
     stem = glyf["dotlessi"].coordinates[7][0] - glyf["dotlessi"].coordinates[4][0]
+    bowl, counter = glyph_contours(glyf, "Q")
+    glyf["Q"] = from_contours([bowl, curved_q_counter(counter)])
     draw_f_shoulder(glyf["f"])
     add_features(font, stem)
     space_terminals(font)
@@ -677,11 +688,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.308
+    font["head"].fontRevision = 2.309
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.308" if record.nameID == 5 else "2.308;" + record.toUnicode()
+                "Version 2.309" if record.nameID == 5 else "2.309;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

@@ -37,7 +37,20 @@ def contours(font, name):
 
 
 def check_spacing(font, shaper):
-    for pair in ("qj", "jj", "gj", "ta", "tz", "rt", "rf", "rz", "fT", "qf", "jf"):
+    for pair in (
+        "ro",
+        "qj",
+        "jj",
+        "gj",
+        "ta",
+        "tz",
+        "rt",
+        "rf",
+        "rz",
+        "fT",
+        "qf",
+        "jf",
+    ):
         for features in ({}, {"ss03": True, "ss04": True}):
             buf = layout(shaper, pair, features)
             left, right = [
@@ -89,7 +102,7 @@ def check(path, original):
     ots.sanitize(str(path), check=True, capture_output=True)
     font = TTFont(path)
     assert font.getBestCmap() == original.getBestCmap()
-    # The heavy styles append a kerning lookup after the original positioning rules.
+    # The build appends a kerning lookup after the original positioning rules.
     baseline = original["GPOS"].table.LookupList.Lookup
     current = font["GPOS"].table.LookupList.Lookup
     assert current[: len(baseline)] == baseline
@@ -104,6 +117,17 @@ def check(path, original):
     shaper = hb.Font(hb.Face(data.getvalue()))
     check_hooks(font)
     check_spacing(font, shaper)
+    # Both forms of Q share the inner curve, including its control points.
+    q, qu = font["glyf"]["Q"], font["glyf"]["Q_u"]
+    assert (
+        q.coordinates[q.endPtsOfContours[0] + 1 :]
+        == qu.coordinates[qu.endPtsOfContours[0] + 1 : qu.endPtsOfContours[1] + 1]
+    )
+    adjustments = []
+    for text, left in (("ro", "r"), ("rro", "r_r")):
+        buf = layout(shaper, text, {"dlig": True})
+        adjustments.append(buf.glyph_positions[0].x_advance - font["hmtx"][left][0])
+    assert adjustments[0] == adjustments[1] < 0
     for letter, tag in (("f", "ss03"), ("j", "ss04"), ("ȷ", "ss04"), ("ĵ", "ss04")):
         base = font.getBestCmap()[ord(letter)]
         assert shape(shaper, letter, {}) == [base]
