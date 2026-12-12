@@ -2,12 +2,11 @@
 
 from copy import deepcopy
 from io import BytesIO
-from math import sqrt
+from math import asin, ceil, cos, pi, radians, sin, sqrt
 from pathlib import Path
 from string import ascii_letters
 from subprocess import check_output
 
-from fontTools.cu2qu.cu2qu import curve_to_quadratic
 from fontTools.otlLib.builder import (
     buildLigatureSubstSubtable,
     buildLookup,
@@ -149,67 +148,49 @@ def shoulder_end(points):
 
 
 def draw_f_shoulder(f):
-    """Sweep the shoulder down into a round tip tangent to both sides."""
+    """Carry the original crown thickness around the bend and into the cap."""
     points = f.coordinates
     right = shoulder_end(points)
-    left_x, outer_y = points[11]
-    right_x, inner_y = points[right - 1]
-    slope = (left_x - points[10][0]) / (outer_y - 500)
+    left = points[10][0]
+    slope = (points[11][0] - left) / (points[11][1] - 500)
+    shoulder = points[11:right]
+    top = max(y for _, y in shoulder)
+    stem = (points[right][0] - left) / 2
+    cap = (top - max(y for _, y in shoulder[-3:])) / 2
+    reach = max(x - slope * (y - 500) for x, y in shoulder) - left - stem - cap
 
-    # Draw upright, then restore the stem's slant.
-    def upright(x, y):
-        return complex(x - slope * (y - 500), y)
-
-    start, end = upright(left_x, outer_y), upright(right_x, inner_y)
-    shoulder = [upright(x, y) for x, y in points[11:right]]
-    peak = max(
-        (p for p, flag in zip(shoulder, f.flags[11:right]) if flag & 1),
-        key=lambda p: p.imag,
-    )
-    inside = max(shoulder[-3:], key=lambda p: p.imag)
-    thickness = peak.imag - inside.imag
-    radius = min(thickness * 0.46, 44 + thickness * 0.105)
-    # Leave a wider opening in the lighter weights.
-    center = complex(max(p.real for p in shoulder) - radius, 637 - thickness * 0.26)
-    normal = complex(0.92, sqrt(1 - 0.92**2))
-    tangent = normal * -1j
-    outer, inner = center + normal * radius, center - normal * radius
-    crown = complex(peak.real - 17, peak.imag)
-    # Keep the inner curve rising into the arch even in Black.
-    rise = max(12, inside.imag - inner.imag)
-    bowl = complex(max(end.real + 16, inner.real - 1.1 * rise), inner.imag + rise)
+    # Keep the original reach. Open the bend in Black to leave room inside.
+    radius = max(stem + 22, reach / (1 + sin(radians(38))))
+    turn = asin(reach / radius - 1)
+    cx, cy = left + stem + radius, top - cap - radius
     coords, flags = [], bytearray()
 
-    def curve(a, b, c, d):
-        spline = curve_to_quadratic([(p.real, p.imag) for p in (a, b, c, d)], 0.35)
-        coords.extend(spline[1:])
-        flags.extend([0] * (len(spline) - 2) + [1])
+    def point(x, y, on):
+        coords.append((round(x + slope * (y - 500)), round(y)))
+        flags.append(on)
 
-    coords.append((start.real, start.imag))
-    flags.append(1)
-    curve(
-        start,
-        start + 0.58j * (crown.imag - start.imag),
-        crown - 0.56 * (crown.real - start.real),
-        crown,
-    )
-    length = abs(outer - crown) * 0.36
-    curve(crown, crown + length, outer - tangent * length, outer)
-    tip = center + tangent * radius
-    handle = radius * 0.552285
-    curve(outer, outer + tangent * handle, tip + normal * handle, tip)
-    curve(tip, tip - normal * handle, inner + tangent * handle, inner)
-    length = abs(inner - bowl) * 0.37
-    curve(inner, inner - tangent * length, bowl + length, bowl)
-    curve(
-        bowl,
-        bowl - 0.56 * (bowl.real - end.real),
-        end + 0.58j * (bowl.imag - end.imag),
-        end,
-    )
+    def sweep(x, y, rx, ry, start, stop):
+        # Each quadratic control lies at the intersection of its two tangents.
+        count = ceil(abs(stop - start) / (pi / 8))
+        step = (stop - start) / count
+        scale = 1 / cos(step / 2)
+        for i in range(count):
+            angle = start + (i + 1) * step
+            mid = angle - step / 2
+            point(x + rx * scale * cos(mid), y + ry * scale * sin(mid), 0)
+            point(x + rx * cos(angle), y + ry * sin(angle), 1)
 
-    arc_points = [(round(x + slope * (y - 500)), round(y)) for x, y in coords]
-    f.coordinates = GlyphCoordinates(points[:11] + arc_points + points[right:])
+    point(left, cy, 1)
+    angle = pi / 2 - turn
+    sweep(cx, cy, radius + stem, radius + cap, pi, pi / 2)
+    sweep(cx, cy, radius + cap, radius + cap, pi / 2, angle)
+    sweep(
+        cx + radius * cos(angle), cy + radius * sin(angle), cap, cap, angle, angle - pi
+    )
+    sweep(cx, cy, radius - cap, radius - cap, angle, pi / 2)
+    sweep(cx, cy, radius - stem, radius - cap, pi / 2, pi)
+
+    f.coordinates = GlyphCoordinates(points[:11] + coords + points[right:])
     f.flags = f.flags[:11] + flags + f.flags[right:]
     f.endPtsOfContours = [len(f.coordinates) - 1]
 
@@ -431,11 +412,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.202
+    font["head"].fontRevision = 2.203
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.202" if record.nameID == 5 else "2.202;" + record.toUnicode()
+                "Version 2.203" if record.nameID == 5 else "2.203;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
