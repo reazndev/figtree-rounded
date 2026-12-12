@@ -108,6 +108,9 @@ def check(path, original):
         base = font.getBestCmap()[ord(letter)]
         assert shape(shaper, letter, {}) == [base]
         assert shape(shaper, letter, {tag: True}) == [base + "." + tag]
+    for pair in ("ct", "st", "sp", "tl"):
+        assert shape(shaper, pair, {"dlig": True}) == list(pair)
+    assert shape(shaper, "little", {"dlig": True}) == ["l", "i", "t_t", "l", "e"]
     for text in LIGATURES + DISCRETIONARY:
         name = "_".join(text)
         options = {"dlig": True} if text in DISCRETIONARY else {}
@@ -120,7 +123,7 @@ def check(path, original):
             assert shape(shaper, text, {**options, "ss03": True}) == [name + ".ss03"]
             assert contours(font, name + ".ss03") == 1 + text.endswith("i"), name
         assert shape(shaper, text, {"liga": False}) == list(text), text
-        assert contours(font, name) == 1 + text.endswith(("i", "p")), name
+        assert contours(font, name) == 1 + text.endswith("i"), name
     return font
 
 

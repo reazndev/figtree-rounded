@@ -2,12 +2,11 @@
 
 from copy import deepcopy
 from io import BytesIO
-from math import asin, ceil, cos, pi, radians, sin, sqrt, tan
+from math import asin, ceil, cos, pi, radians, sin, sqrt
 from pathlib import Path
 from string import ascii_letters
 from subprocess import check_output
 
-import pathops
 from fontTools.otlLib.builder import (
     buildLigatureSubstSubtable,
     buildLookup,
@@ -15,7 +14,6 @@ from fontTools.otlLib.builder import (
     buildSingleSubstSubtable,
     buildValue,
 )
-from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otTables
 from fontTools.ttLib.tables._g_l_y_f import GlyphCoordinates
@@ -23,9 +21,7 @@ from fontTools.varLib.featureVars import sortFeatureList
 
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
-ARCHES = ("ct", "st", "sp")
-CROSSBARS = ("ft", "fft", "tt", "tf", "ti", "tl", "tti", "ttl")
-DISCRETIONARY = CROSSBARS + ARCHES
+DISCRETIONARY = ("ft", "fft", "tt", "tf", "ti", "tti")
 LIGATURES = ("ffi", "ffl", "ff", "fi", "fl")
 
 
@@ -295,41 +291,6 @@ def join_letters(font, letters, hooked=False):
     return joined, width
 
 
-def join_arch(font, letters, stem):
-    """Bridge the first letter's shoulder and the second letter's stem."""
-    first, second = letters
-    glyf = font["glyf"]
-    offset = font["hmtx"][first][0]
-    left = pathops.Path()
-    right = pathops.Path()
-    glyf[first].draw(left.getPen(), glyf)
-    glyf[second].draw(right.getPen(), glyf)
-    left.addPath(right.transform(1, 0, 0, 1, offset, 0))
-
-    slope = tan(radians(-font["post"].italicAngle))
-    x = next(
-        x
-        for (x, y), flag in zip(glyf[first].coordinates, glyf[first].flags)
-        if y == 512 and flag & 1
-    )
-    upper = 656 if second == "t" else 500
-    y = upper - stem / 3
-    # The p and t stems both begin on their left edge above the baseline.
-    stem_x, stem_y = glyf[second].coordinates[3]
-    end = offset + stem_x + stem / 2 + slope * (y - stem_y)
-    bridge = pathops.Path()
-    bridge.moveTo(x, 490)
-    bridge.cubicTo(x + slope * 270, 760, end + slope * (760 - y), 760, end, y)
-    bridge.stroke(
-        18 + stem * 0.30, pathops.LineCap.BUTT_CAP, pathops.LineJoin.ROUND_JOIN, 4
-    )
-    bridge.convertConicsToQuads(0.2)
-    joined = pathops.op(left, bridge, pathops.PathOp.UNION, clockwise=True)
-    pen = TTGlyphPen(None)
-    joined.draw(pen)
-    return pen.glyph(), offset + font["hmtx"][second][0]
-
-
 def register(font, tag, subtable, title=None):
     table = font["GSUB"].table
     record = otTables.FeatureRecord()
@@ -352,7 +313,7 @@ def register(font, tag, subtable, title=None):
     table.FeatureList.FeatureRecord.append(record)
 
 
-def prepare_glyphs(font, stem, inset):
+def add_features(font, stem):
     glyf = font["glyf"]
 
     def add(name, glyph, width, kind=1):
@@ -372,25 +333,16 @@ def prepare_glyphs(font, stem, inset):
             font["hmtx"][name][0] + extension,
         )
 
-    for text in CROSSBARS + LIGATURES:
-        name = "_".join(text)
-        add(name, *join_letters(font, text), kind=2)
-        if "f" in text:
-            hooks[name] = name + ".ss03"
-            add(hooks[name], *join_letters(font, text, hooked=True), kind=2)
-
-    for name, glyph in glyf.items():
-        if glyph.numberOfContours > 0:
-            base = name.split(".")[0]
-            letter = base in {*ascii_letters, "uni0237"} or "_" in name
-            smooth(glyph, inset, stem if letter else None)
-
-    # Join finished outlines so the arch preserves the rounded terminals.
-    for text in ARCHES:
-        add("_".join(text), *join_arch(font, text, stem), kind=2)
     # Match fft before the standard ff lookup consumes its first two letters.
     for tag, sequences in (("dlig", DISCRETIONARY), ("liga", LIGATURES)):
-        substitutions = {tuple(text): "_".join(text) for text in sequences}
+        substitutions = {}
+        for text in sequences:
+            name = "_".join(text)
+            add(name, *join_letters(font, text), kind=2)
+            substitutions[tuple(text)] = name
+            if "f" in text:
+                hooks[name] = name + ".ss03"
+                add(hooks[name], *join_letters(font, text, hooked=True), kind=2)
         register(font, tag, buildLigatureSubstSubtable(substitutions))
     register(font, "ss03", buildSingleSubstSubtable(hooks), "Hooked f")
     register(font, "ss04", buildSingleSubstSubtable(flags), "Flagged j")
@@ -446,17 +398,22 @@ def build(source, output):
     inset = font["OS/2"].usWeightClass / 100 + 6
     stem = glyf["dotlessi"].coordinates[7][0] - glyf["dotlessi"].coordinates[4][0]
     draw_f_shoulder(glyf["f"])
-    prepare_glyphs(font, stem, inset)
+    add_features(font, stem)
     space_terminals(font)
+    for name, glyph in glyf.items():
+        if glyph.numberOfContours > 0:
+            base = name.split(".")[0]
+            letter = base in {*ascii_letters, "uni0237"} or "_" in name
+            smooth(glyph, inset, stem if letter else None)
     for name, glyph in glyf.items():
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.300
+    font["head"].fontRevision = 2.301
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.300" if record.nameID == 5 else "2.300;" + record.toUnicode()
+                "Version 2.301" if record.nameID == 5 else "2.301;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

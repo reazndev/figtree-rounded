@@ -8,14 +8,12 @@ Seven weights from Light to Black, each with an italic. Use `fonts/ttf` for desk
 
 ## Letter styles and ligatures
 
-Version 2.300 adds arched joins for ct, st and sp, plus shared crossbars for ti, tl, tti
-and ttl. Try "act", "stay", "spin", "time", "atlas", "setting" and "little" with
-discretionary ligatures on and off.
+Try "soft", "letter", "time" and "setting" with discretionary ligatures on and off.
 
 | OpenType setting | Effect | Default |
 | --- | --- | --- |
 | `liga` | Joins fi, fl, ff, ffi and ffl | On |
-| `dlig` | Joins ct, st, sp, ft, fft, tt, tf, ti, tl, tti and ttl | Off |
+| `dlig` | Joins ft, fft, tt, tf, ti and tti | Off |
 | `ss03` | Gives f a leftward hook below the baseline, including in ligatures | Off |
 | `ss04` | Adds a short rightward stroke at the top of j, ȷ and ĵ | Off |
 
