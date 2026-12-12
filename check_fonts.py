@@ -37,7 +37,7 @@ def contours(font, name):
 
 
 def check_spacing(font, shaper):
-    for pair in ("qj", "jj", "gj", "rt", "rf", "rz", "fT", "qf", "jf"):
+    for pair in ("qj", "jj", "gj", "ta", "tz", "rt", "rf", "rz", "fT", "qf", "jf"):
         for features in ({}, {"ss03": True, "ss04": True}):
             buf = layout(shaper, pair, features)
             left, right = [

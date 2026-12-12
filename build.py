@@ -79,6 +79,7 @@ def round_tip(points, indices, radius, u, v):
 def shape_terminals(points, on, stem):
     """Find the pair of rounded corners at the end of a stroke."""
     n = len(points)
+    tips = []
     for i in range(n):
         indices = [(i + k) % n for k in range(-3, 5)]
         before, start, left, first, last, right, end, after = indices
@@ -106,6 +107,7 @@ def shape_terminals(points, on, stem):
             continue
         if not on[before] and not on[after]:
             round_tip(points, indices, radius, u, v)
+            tips.append(indices)
         elif on[before] and on[after]:
             # The inside of a spur must stop before it meets the bowl.
             run = abs(points[before] - a), abs(points[after] - b)
@@ -124,6 +126,7 @@ def shape_terminals(points, on, stem):
         else:
             continue
         points[first] = points[last] = (points[left] + points[right]) / 2
+    return tips
 
 
 def expand_corners(points, on):
@@ -147,12 +150,50 @@ def expand_corners(points, on):
             points[j] += (points[j] - corner) * growth
 
 
-def round_contour(points, on, inset, stem):
+def fit_bends(points, on, tips, slope):
+    """Replace each bowl segment in contour order, including wraparound."""
     n = len(points)
-    shape_terminals(points, on, stem)
+    bends = {}
+    for indices in tips:
+        start, left, _, limit, _, _, right, end = indices
+        while not on[start]:
+            start = (start - 1) % n
+        while not on[end]:
+            end = (end + 1) % n
+        # A bowl has horizontal tangents on both sides of its widest bend.
+        joins = ((start - 1, start), ((end + 1) % n, end))
+        if any(on[h] or abs(points[h].imag - points[a].imag) > 8 for h, a in joins):
+            continue
+        curve = bowl_end(
+            points[start],
+            points[end],
+            points[left],
+            points[right],
+            points[limit],
+            slope,
+        )
+        if not curve:
+            continue
+        for handle, anchor in joins:
+            if abs(points[handle].imag - points[anchor].imag) > 1:
+                points[handle] = complex(points[handle].real, points[anchor].imag)
+        bends[start] = curve
+        for offset in range(1, (end - start) % n + 1):
+            bends[(start + offset) % n] = ()
+    return bends
+
+
+def round_contour(points, on, inset, stem, slope):
+    n = len(points)
+    tips = shape_terminals(points, on, stem)
     expand_corners(points, on)
 
+    bends = fit_bends(points, on, tips, slope)
+
     for i, b in enumerate(points):
+        if i in bends:
+            yield from bends[i]
+            continue
         a, c = points[i - 1], points[(i + 1) % n]
         if not on[i] and on[i - 1] and on[(i + 1) % n]:
             yield from (
@@ -173,7 +214,7 @@ def round_contour(points, on, inset, stem):
             yield b, on[i]
 
 
-def smooth(glyph, inset, stem):
+def smooth(glyph, inset, stem, slope):
     coords = GlyphCoordinates()
     flags = bytearray()
     ends = []
@@ -181,7 +222,7 @@ def smooth(glyph, inset, stem):
     for end in glyph.endPtsOfContours:
         points = [complex(x, y) for x, y in glyph.coordinates[start : end + 1]]
         on = [flag & 1 for flag in glyph.flags[start : end + 1]]
-        for point, flag in round_contour(points, on, inset, stem):
+        for point, flag in round_contour(points, on, inset, stem, slope):
             coords.append((round(point.real), round(point.imag)))
             flags.append(flag)
         ends.append(len(coords) - 1)
@@ -201,41 +242,43 @@ def sweep(point, x, y, r, start, stop):
         point(x + r * cos(angle), y + r * sin(angle), 1)
 
 
-def draw_s_ends(glyph, slope):
-    """Give each end of s one circular spine from the bowl to the tip."""
-    coords, flags = list(glyph.coordinates), glyph.flags
-    anchors = [i for i, flag in enumerate(flags) if flag & 1]
-    top = max(range(len(anchors)), key=lambda i: coords[anchors[i]][1])
+def bowl_end(start, end, left, right, limit, slope):
+    """Follow one circular spine through the bend and around the tip."""
+    center = (start + end) / 2
+    tip = (
+        complex(round(left.real), round(left.imag))
+        + complex(round(right.real), round(right.imag))
+    ) / 2
+    dx = (tip - center).real - slope * (tip - center).imag
+    dy = (center - tip).imag
+    reach, drop = abs(dx), abs(dy)
+    cap = abs((start - end).imag) / 2
+    if not drop or not cap or dx * (start - end).imag <= 0 or drop > reach:
+        return []
+    sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
+    # Tight hooks must leave the same clearance for the neighbouring letter.
+    if reach < 1.4 * cap:
+        room = sx * (limit.real - center.real + slope * dy)
+        reach = min(reach, room - cap * sqrt(1 + slope**2))
+        if reach <= 0:
+            return []
+        drop = min(drop, reach**2 / (3 * cap))
+    radius = (reach**2 + drop**2) / (2 * drop)
+    if radius < cap * 1.25:
+        return []
+    angle = asin(1 - drop / radius)
+    curve = []
 
-    def draw_end(index, sign):
-        start, outer, _, inner, end = anchors[index : index + 5]
-        x, y = coords[start]
-        cap = sign * (y - coords[end][1]) / 2
-        # Lay out the bottom as a rotated top and undo the italic shear.
-        cx = (x + coords[end][0]) / 2
-        cy = y - sign * cap
-        drop = sign * (cy - (coords[outer][1] + coords[inner][1]) / 2)
-        reach = sign * ((coords[outer][0] + coords[inner][0]) / 2 - cx) + slope * drop
-        radius = (reach**2 + drop**2) / (2 * drop)
-        angle = asin(1 - drop / radius)
-        curve, kinds = [], bytearray()
+    def point(x, y, on):
+        curve.append((center + complex(sx * x + slope * sy * y, sy * y), on))
 
-        def point(dx, dy, on):
-            curve.append((round(cx + sign * (dx + slope * dy)), round(cy + sign * dy)))
-            kinds.append(on)
-
-        point(0, cap, 1)
-        sweep(point, 0, -radius, radius + cap, pi / 2, angle)
-        sweep(point, reach, -drop, cap, angle, angle - pi)
-        sweep(point, 0, -radius, radius - cap, angle, pi / 2)
-        coords[start : end + 1] = curve
-        flags[start : end + 1] = kinds
-
-    # Work backwards so the lower end's indices stay valid.
-    draw_end(top, 1)
-    draw_end(0, -1)
-    glyph.coordinates = GlyphCoordinates(coords)
-    glyph.endPtsOfContours = [len(coords) - 1]
+    point(0, cap, 1)
+    sweep(point, 0, -radius, radius + cap, pi / 2, angle)
+    sweep(point, reach, -drop, cap, angle, angle - pi)
+    sweep(point, 0, -radius, radius - cap, angle, pi / 2)
+    if sx != sy:
+        curve.reverse()
+    return curve
 
 
 def shoulder_end(points):
@@ -492,22 +535,21 @@ def build(source, output):
     draw_f_shoulder(glyf["f"])
     add_features(font, stem)
     space_terminals(font)
+    slope = tan(radians(-font["post"].italicAngle))
     for name, glyph in glyf.items():
         if glyph.numberOfContours > 0:
             base = name.split(".")[0]
             letter = base in {*ascii_letters, "uni0237"} or "_" in name
-            smooth(glyph, inset, stem if letter else None)
-    for name in ("s", "S"):
-        draw_s_ends(glyf[name], tan(radians(-font["post"].italicAngle)))
+            smooth(glyph, inset, stem if letter else None, slope)
     for name, glyph in glyf.items():
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.303
+    font["head"].fontRevision = 2.304
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.303" if record.nameID == 5 else "2.303;" + record.toUnicode()
+                "Version 2.304" if record.nameID == 5 else "2.304;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
