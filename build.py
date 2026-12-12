@@ -148,7 +148,7 @@ def shoulder_end(points):
 
 
 def draw_f_shoulder(f):
-    """Carry the original crown thickness around the bend and into the cap."""
+    """Use concentric arcs and a semicircular cap the width of the stem."""
     points = f.coordinates
     right = shoulder_end(points)
     left = points[10][0]
@@ -156,20 +156,19 @@ def draw_f_shoulder(f):
     shoulder = points[11:right]
     top = max(y for _, y in shoulder)
     stem = (points[right][0] - left) / 2
-    cap = (top - max(y for _, y in shoulder[-3:])) / 2
-    reach = max(x - slope * (y - 500) for x, y in shoulder) - left - stem - cap
+    reach = max(x - slope * (y - 500) for x, y in shoulder) - left - 2 * stem
 
     # Keep the original reach. Open the bend in Black to leave room inside.
-    radius = max(stem + 22, reach / (1 + sin(radians(38))))
+    radius = max(stem + 22, reach / (1 + sin(radians(30))))
     turn = asin(reach / radius - 1)
-    cx, cy = left + stem + radius, top - cap - radius
+    cx, cy = left + stem + radius, top - stem - radius
     coords, flags = [], bytearray()
 
     def point(x, y, on):
         coords.append((round(x + slope * (y - 500)), round(y)))
         flags.append(on)
 
-    def sweep(x, y, rx, ry, start, stop):
+    def sweep(x, y, r, start, stop):
         # Each quadratic control lies at the intersection of its two tangents.
         count = ceil(abs(stop - start) / (pi / 8))
         step = (stop - start) / count
@@ -177,18 +176,16 @@ def draw_f_shoulder(f):
         for i in range(count):
             angle = start + (i + 1) * step
             mid = angle - step / 2
-            point(x + rx * scale * cos(mid), y + ry * scale * sin(mid), 0)
-            point(x + rx * cos(angle), y + ry * sin(angle), 1)
+            point(x + r * scale * cos(mid), y + r * scale * sin(mid), 0)
+            point(x + r * cos(angle), y + r * sin(angle), 1)
 
     point(left, cy, 1)
     angle = pi / 2 - turn
-    sweep(cx, cy, radius + stem, radius + cap, pi, pi / 2)
-    sweep(cx, cy, radius + cap, radius + cap, pi / 2, angle)
-    sweep(
-        cx + radius * cos(angle), cy + radius * sin(angle), cap, cap, angle, angle - pi
-    )
-    sweep(cx, cy, radius - cap, radius - cap, angle, pi / 2)
-    sweep(cx, cy, radius - stem, radius - cap, pi / 2, pi)
+    sweep(cx, cy, radius + stem, pi, pi / 2)
+    sweep(cx, cy, radius + stem, pi / 2, angle)
+    sweep(cx + radius * cos(angle), cy + radius * sin(angle), stem, angle, angle - pi)
+    sweep(cx, cy, radius - stem, angle, pi / 2)
+    sweep(cx, cy, radius - stem, pi / 2, pi)
 
     f.coordinates = GlyphCoordinates(points[:11] + coords + points[right:])
     f.flags = f.flags[:11] + flags + f.flags[right:]
@@ -412,11 +409,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.203
+    font["head"].fontRevision = 2.204
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.203" if record.nameID == 5 else "2.203;" + record.toUnicode()
+                "Version 2.204" if record.nameID == 5 else "2.204;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
