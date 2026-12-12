@@ -22,7 +22,7 @@ from fontTools.varLib.featureVars import sortFeatureList
 RADIUS_INCREASE = 0.12
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
-DISCRETIONARY = ("ft", "fft", "tt", "tf", "ti", "tti")
+DISCRETIONARY = ("ft", "fft", "tt", "tf", "ti", "tti", "fti", "tfi", "tfl")
 LIGATURES = ("ffi", "ffl", "ff", "fi", "fl")
 
 
@@ -545,11 +545,11 @@ def build(source, output):
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.304
+    font["head"].fontRevision = 2.305
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.304" if record.nameID == 5 else "2.304;" + record.toUnicode()
+                "Version 2.305" if record.nameID == 5 else "2.305;" + record.toUnicode()
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):

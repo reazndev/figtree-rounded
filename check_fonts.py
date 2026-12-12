@@ -111,6 +111,11 @@ def check(path, original):
     for pair in ("ct", "st", "sp", "tl"):
         assert shape(shaper, pair, {"dlig": True}) == list(pair)
     assert shape(shaper, "little", {"dlig": True}) == ["l", "i", "t_t", "l", "e"]
+    for word, join in (("lifting", "f_t_i"), ("outfit", "t_f_i"), ("outflow", "t_f_l")):
+        assert join in shape(shaper, word, {"dlig": True})
+        assert join + ".ss03" in shape(shaper, word, {"dlig": True, "ss03": True})
+    assert "f_i" in shape(shaper, "outfit", {})
+    assert "f_l" in shape(shaper, "outflow", {})
     for text in LIGATURES + DISCRETIONARY:
         name = "_".join(text)
         options = {"dlig": True} if text in DISCRETIONARY else {}
