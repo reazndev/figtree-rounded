@@ -4,7 +4,9 @@ A rounded version of [Figtree](https://github.com/erikdkennedy/figtree) by Erik 
 
 See it in use at [ruu.by](https://ruu.by).
 
-Six weights from Light to ExtraBold, each with an italic. Use `fonts/ttf` for desktop apps and Figma, and `fonts/woff2` for the web. Licensed under the [SIL Open Font License 1.1](LICENSE), like the original.
+Six weights from Light to ExtraBold, each with an italic. Available in `fonts/ttf` and `fonts/woff2`.
+
+Licensed under the [SIL Open Font License 1.1](LICENSE), like the original.
 
 ## Letter styles and ligatures
 
