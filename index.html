@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Figtree Rounded specimen</title>
+<meta name="description" content="Try Figtree Rounded: type your own text, switch its ligatures and alternate letters on and off, and compare all 12 styles.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  @font-face { font-family: "Figtree Round"; font-weight: 300; src: url("fonts/woff2/FigtreeRound-Light.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 400; src: url("fonts/woff2/FigtreeRound-Regular.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 500; src: url("fonts/woff2/FigtreeRound-Medium.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 600; src: url("fonts/woff2/FigtreeRound-SemiBold.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 700; src: url("fonts/woff2/FigtreeRound-Bold.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 800; src: url("fonts/woff2/FigtreeRound-ExtraBold.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 300; font-style: italic; src: url("fonts/woff2/FigtreeRound-LightItalic.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 400; font-style: italic; src: url("fonts/woff2/FigtreeRound-Italic.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 500; font-style: italic; src: url("fonts/woff2/FigtreeRound-MediumItalic.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 600; font-style: italic; src: url("fonts/woff2/FigtreeRound-SemiBoldItalic.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 700; font-style: italic; src: url("fonts/woff2/FigtreeRound-BoldItalic.woff2") format("woff2"); }
+  @font-face { font-family: "Figtree Round"; font-weight: 800; font-style: italic; src: url("fonts/woff2/FigtreeRound-ExtraBoldItalic.woff2") format("woff2"); }
+
+  /* The colors of a fig: leaf, skin and flesh. */
+  :root {
+    color-scheme: light dark;
+    --leaf: light-dark(#dfead0, #1d1023);
+    --skin: light-dark(#2b1436, #f0e8f2);
+    --skin-soft: light-dark(#67586c, #b3a2b9);
+    --flesh: light-dark(#cf2a60, #ff7f9d);
+    --panel: #351d41;
+    --gutter: clamp(20px, 5vw, 80px);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+
+  * { box-sizing: border-box; margin: 0; }
+
+  body {
+    background: var(--leaf);
+    color: var(--skin);
+    font: 400 17px/1.5 "Figtree Round", system-ui, sans-serif;
+    padding: 28px var(--gutter) 160px;
+  }
+
+  /* var() resolves where it is declared, so anything that pins a feature needs its own copy. */
+  body, .type {
+    font-feature-settings:
+      "liga" var(--liga), "dlig" var(--dlig),
+      "ss01" var(--ss01), "ss02" var(--ss02), "ss03" var(--ss03), "ss04" var(--ss04);
+  }
+
+  .styled { font-weight: var(--weight); font-style: var(--style); }
+
+  mark { background: none; color: inherit; }
+  .highlight mark { color: var(--flesh); }
+
+  header { display: flex; flex-wrap: wrap; gap: 4px 24px; justify-content: space-between; }
+  h1 { font-size: inherit; font-weight: 700; }
+  .soft { color: var(--skin-soft); }
+
+  .tester {
+    display: grid;
+    margin-top: clamp(48px, 9vh, 104px);
+    font-size: clamp(56px, 11.6vw, 184px);
+    line-height: 1.02;
+  }
+  .tester > * {
+    grid-area: 1 / 1;
+    /* Holds the tall letters, which otherwise overflow the tight lines and scroll the textarea. */
+    padding: 0.1em 0;
+    font: inherit;
+    font-feature-settings: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .tester textarea {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 12px;
+    resize: none;
+    overflow: hidden;
+    background: none;
+    color: transparent;
+    caret-color: var(--flesh);
+    outline-offset: 4px;
+  }
+  .tester textarea::selection { background: color-mix(in srgb, var(--flesh) 25%, transparent); }
+  .tester .empty { color: var(--skin-soft); }
+  .hint { margin-top: 20px; }
+
+  :focus-visible { outline: 2px solid var(--flesh); outline-offset: 3px; }
+
+  section {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 32px 48px;
+    margin-top: 144px;
+  }
+  .intro { display: grid; gap: 8px; align-content: start; }
+  h2 { font-size: 28px; line-height: 1.15; font-weight: 700; }
+  .stack { display: grid; gap: 72px; }
+  h3 { font-size: 17px; font-weight: 600; margin-bottom: 20px; }
+
+  .cells {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(270px, 1fr));
+    gap: 48px 32px;
+    padding: 0;
+    list-style: none;
+  }
+  .cells.narrow { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+  .pair { display: flex; gap: 32px; font-size: 100px; line-height: 1.2; }
+  .pair .off { color: color-mix(in srgb, var(--skin) 38%, var(--leaf)); }
+  .words { font-size: 24px; line-height: 1.3; }
+
+  .weights { display: grid; gap: 20px; }
+  .weights > div {
+    display: grid;
+    grid-template-columns: 112px 1fr 1fr;
+    gap: 0 24px;
+    align-items: baseline;
+  }
+  .weights .sample { font-size: clamp(34px, 4.1vw, 60px); line-height: 1.2; white-space: nowrap; }
+
+  .work { display: grid; grid-template-columns: 1.35fr 1fr; gap: 48px; align-items: start; }
+  .board {
+    color-scheme: dark;
+    background: var(--panel);
+    color: var(--skin);
+    border-radius: 32px;
+    padding: 32px;
+  }
+  .board h3 { font-size: 32px; font-weight: 700; line-height: 1.1; }
+  .board table { width: 100%; border-collapse: collapse; }
+  .board td { padding: 11px 16px 11px 0; vertical-align: baseline; }
+  .board td:first-child { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .board td:last-child { padding-right: 0; text-align: right; color: var(--skin-soft); }
+  .board .stop { font-size: 21px; font-weight: 600; }
+  .reading { display: grid; gap: 24px; }
+  .reading .large { font-size: 27px; line-height: 1.25; font-weight: 600; text-wrap: balance; }
+  .reading .small { font-size: 13px; }
+
+  .characters { display: grid; gap: 28px; font-size: 32px; line-height: 1.45; }
+
+  .bar {
+    color-scheme: dark;
+    position: fixed;
+    left: 50%;
+    bottom: 16px;
+    translate: -50%;
+    display: flex;
+    gap: 24px;
+    align-items: center;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    overflow-x: auto;
+    padding: 10px 20px;
+    border-radius: 26px;
+    background: var(--panel);
+    color: var(--skin);
+    font-size: 15px;
+    white-space: nowrap;
+  }
+  .bar > * { flex: none; }
+  .bar fieldset, .bar label { display: flex; gap: 6px; align-items: center; border: 0; padding: 0; }
+  .bar legend { float: left; margin-right: 6px; padding: 0; color: var(--skin-soft); }
+  .bar input { width: 132px; margin-right: 6px; accent-color: var(--flesh); }
+  .bar output { width: 74px; }
+  .bar button {
+    min-width: 36px;
+    height: 36px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--skin) 10%, transparent);
+    color: inherit;
+    font: inherit;
+    font-feature-settings: inherit;
+    cursor: pointer;
+  }
+  .bar button:hover { background: color-mix(in srgb, var(--skin) 20%, transparent); }
+  .bar button[aria-pressed="true"] { background: var(--skin); color: var(--panel); }
+
+  @media (max-width: 1000px) {
+    section { grid-template-columns: minmax(0, 1fr); margin-top: 104px; }
+    .work { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 640px) {
+    .weights > div { grid-template-columns: 1fr; }
+    .weights .sample { font-size: 44px; }
+    .board { padding: 24px 20px; border-radius: 26px; }
+    .pair { font-size: 88px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Figtree Rounded</h1>
+  <p class="soft">A rounded version of Figtree by Erik Kennedy</p>
+</header>
+
+<main>
+  <div class="tester styled">
+    <div id="mirror" aria-hidden="true"></div>
+    <textarea id="text" aria-label="Text to try" spellcheck="false" autocomplete="off"></textarea>
+  </div>
+  <p class="hint soft">Type over this line to try your own words. The bar below changes the whole page.</p>
+
+  <section>
+    <div class="intro">
+      <h2>Ligatures</h2>
+      <p class="soft">Separate letters on the left, the joined version on the right. They stay joined when you turn ligatures off in the bar.</p>
+    </div>
+    <div class="stack">
+      <div>
+        <h3>On by default</h3>
+        <ul class="cells" id="liga"></ul>
+      </div>
+      <div>
+        <h3>Discretionary, off by default</h3>
+        <ul class="cells" id="dlig"></ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="intro">
+      <h2>Alternate letters</h2>
+      <p class="soft">The default on the left, the alternate on the right.</p>
+    </div>
+    <ul class="cells narrow" id="alternates"></ul>
+  </section>
+
+  <section>
+    <div class="intro">
+      <h2>Weights</h2>
+      <p class="soft">Six weights, each with an italic.</p>
+    </div>
+    <div class="weights" id="weights"></div>
+  </section>
+
+  <section>
+    <div class="intro">
+      <h2>In use</h2>
+      <p class="soft">An interface and running text at everyday sizes.</p>
+    </div>
+    <div class="work">
+      <div class="board">
+        <h3 data-joins>Thursday ferries</h3>
+        <table>
+          <tr><td>08:15</td><td class="stop" data-joins>Quarry Pier</td><td data-joins>Jetty 2</td></tr>
+          <tr><td>08:40</td><td class="stop" data-joins>Little Cliff</td><td data-joins>Jetty 1</td></tr>
+          <tr><td>09:05</td><td class="stop" data-joins>Driftwood Terrace</td><td data-joins>Waiting</td></tr>
+          <tr><td>09:30</td><td class="stop" data-joins>Nieuwendijk</td><td data-joins>Jetty 4</td></tr>
+          <tr><td>11:10</td><td class="stop" data-joins>Thistle Reef</td><td data-joins>Shifted 15 min</td></tr>
+        </table>
+      </div>
+      <div class="reading">
+        <p class="large" data-joins>The first boat drifts off before the coffee is ready</p>
+        <p data-joins>Ferries leave Quarry Pier every fifteen minutes. In stiff wind the little boats switch to the sheltered jetty at Driftwood Terrace, and the first officer tells you which platform to use.</p>
+        <p class="small" data-joins>Tickets are free for anyone under fifteen. Fold your bike before boarding, and carry it off after the foot traffic. The tariff for cars is on the Quay Street office door.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="intro"><h2>Characters</h2></div>
+    <div class="characters styled" id="characters"></div>
+  </section>
+</main>
+
+<div class="bar" role="group" aria-label="Type settings">
+  <label><span class="soft">Weight</span> <input id="weight" type="range" min="300" max="800" step="100"> <output id="weight-name" for="weight"></output></label>
+  <button data-toggle="italic">Italic</button>
+  <fieldset>
+    <legend>Ligatures</legend>
+    <button data-toggle="liga">Standard</button>
+    <button data-toggle="dlig">Discretionary</button>
+  </fieldset>
+  <fieldset>
+    <legend>Alternates</legend>
+    <button data-toggle="ss01" aria-label="Alternate a">a</button>
+    <button data-toggle="ss02" aria-label="Alternate I and l">Il</button>
+    <button data-toggle="ss03" aria-label="Hooked f">f</button>
+    <button data-toggle="ss04" aria-label="Flagged j">j</button>
+  </fieldset>
+  <button data-toggle="highlight">Highlight joins</button>
+</div>
+
+<script>
+  const WEIGHTS = { 300: "Light", 400: "Regular", 500: "Medium", 600: "SemiBold", 700: "Bold", 800: "ExtraBold" };
+  const FEATURES = ["liga", "dlig", "ss01", "ss02", "ss03", "ss04"];
+
+  // What the font joins. Keep these patterns in step with RUNS and STYLISTIC in build.py.
+  const LIGA_JOINS = "f{1,3}[ij]|f{2,3}";
+  const DLIG_JOINS = "Th|TT|Qu|ij|rr|(?=f{0,2}t)(?:[ft]{1,3}[ij]|[ft]{2,3})";
+
+  const LIGA = {
+    fi: "finder profile", fj: "fjord Eidsfjord", ff: "coffee cliff", ffi: "office traffic", ffj: "cliffjumper",
+  };
+  const DLIG = {
+    Th: "Thursday Theo", TT: "ATTIC BUTTON", Qu: "Quay Quince", ij: "vrij Dijk",
+    rr: "ferry arrow",
+    tt: "butter jetty", ft: "soft craft", tf: "platform outfox", ti: "ticket motion",
+    fft: "offtake offtrack", tti: "knitting potting", fti: "drifting lifting", tfi: "outfit catfish",
+  };
+  const ALTERNATES = [
+    { tag: "ss01", letters: "a", words: "harbour sail" },
+    { tag: "ss02", letters: "Il", words: "Island pilot" },
+    { tag: "ss03", letters: "f", words: "fjord reef" },
+    { tag: "ss04", letters: "j", words: "jumper banjo" },
+  ];
+  const CHARACTERS = [
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+    "0123456789⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉¼½¾⅛⅜⅝⅞€$£¥₹¢¤%ªº",
+    "&@!?¡¿.,:;…·'‘’‚“”„‹›«»()[]{}/\\|¦_-–—*†‡•§¶©®™#°+−±×÷=≠<>≤≥¬~^←↑→↓↖↗↘↙",
+    "ÀÁÂÃÄÅĀĂĄǍÇĆĈĊČĎÈÉÊËĒĖĘĚĜĞĠĢĤÌÍÎÏĪĮİĴĶĹĻĽÑŃŅŇÒÓÔÕÖŌŐŔŖŘŚŜŞŠȘŤȚÙÚÛÜŪŬŮŰŲŴẀẂẄÝŶŸỲŹŻŽẞÆÐØÞĐĦĲŁŊŒ",
+    "àáâãäåāăąǎçćĉċčďèéêëēėęěĝğġģĥìíîïīįĵķĺļľñńņňòóôõöōőŕŗřśŝşšșťțùúûüūŭůűųŵẁẃẅýÿŷỳźżžßæðøþđħıĳłŋœȷ",
+  ];
+
+  const DEFAULT_TEXT = "The Quay ferry is drifting off";
+  const STORAGE_KEY = "figtree-rounded-specimen";
+  const DEFAULTS = {
+    text: DEFAULT_TEXT, weight: 600, italic: false, highlight: true,
+    liga: true, dlig: true, ss01: false, ss02: false, ss03: false, ss04: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+  const toggles = [...document.querySelectorAll("[data-toggle]")];
+  const joinable = [...document.querySelectorAll("[data-joins]")].map((element) => [element, element.textContent]);
+
+  // Saved so that a reload after rebuilding the fonts keeps the text and settings being compared.
+  function load() {
+    try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORAGE_KEY)) }; }
+    catch { return DEFAULTS; }
+  }
+  function save(state) {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+  }
+
+  function element(tag, properties = {}, ...children) {
+    const node = Object.assign(document.createElement(tag), properties);
+    node.append(...children);
+    return node;
+  }
+
+  /** Splits text into plain strings and <mark> nodes around the matches of a pattern. */
+  function mark(text, pattern) {
+    return text
+      .split(new RegExp(`(${pattern})`))
+      .map((part, index) => (index % 2 ? element("mark", {}, part) : part));
+  }
+
+  /** Marks what the font joins. dlig comes first because the font applies it before liga. */
+  function markJoins(text, { liga, dlig }) {
+    return [dlig && DLIG_JOINS, liga && LIGA_JOINS].filter(Boolean).reduce(
+      (parts, pattern) => parts.flatMap((part) => (typeof part === "string" ? mark(part, pattern) : part)),
+      [text]);
+  }
+
+  // A cell sets its own features, so it keeps showing both versions whatever the bar says.
+  function cell({ letters, words, marked, off, on }) {
+    return element("li", { className: "styled" },
+      element("p", { className: "pair" },
+        element("span", { className: "type off", style: off }, letters),
+        element("span", { className: "type", style: on }, ...mark(letters, marked))),
+      element("p", { className: "words type", style: on }, ...mark(words, marked)));
+  }
+
+  const ligatureCells = (tag, ligatures) =>
+    Object.entries(ligatures).map(([letters, words]) =>
+      cell({ letters, words, marked: letters, off: "--liga: 0; --dlig: 0", on: `--${tag}: 1` }));
+
+  $("liga").append(...ligatureCells("liga", LIGA));
+  $("dlig").append(...ligatureCells("dlig", DLIG));
+  $("alternates").append(...ALTERNATES.map(({ tag, letters, words }) =>
+    cell({ letters, words, marked: [...letters].join("|"), off: `--${tag}: 0`, on: `--${tag}: 1` })));
+  // Spaces between the characters let lines wrap and keep "ij" in the alphabet apart.
+  $("characters").append(...CHARACTERS.map((set) => element("p", {}, [...set].join(" "))));
+
+  const weightSamples = Object.entries(WEIGHTS).flatMap(([weight, name]) => {
+    const samples = ["normal", "italic"].map((style) =>
+      element("p", { className: "sample", style: `font-weight: ${weight}; font-style: ${style}` }));
+    $("weights").append(element("div", {}, element("p", { className: "soft" }, name), ...samples));
+    return samples.map((sample) => [sample, "Thrifty Quay"]);
+  });
+
+  let state = load();
+
+  function render() {
+    FEATURES.forEach((tag) => root.style.setProperty(`--${tag}`, Number(state[tag])));
+    root.style.setProperty("--weight", state.weight);
+    root.style.setProperty("--style", state.italic ? "italic" : "normal");
+    root.classList.toggle("highlight", state.highlight);
+    toggles.forEach((button) => button.setAttribute("aria-pressed", state[button.dataset.toggle]));
+    $("weight").value = state.weight;
+    $("weight-name").textContent = WEIGHTS[state.weight];
+
+    [...joinable, ...weightSamples].forEach(([node, text]) => node.replaceChildren(...markJoins(text, state)));
+    $("mirror").classList.toggle("empty", !state.text);
+    // The trailing space gives a final line break its own line, as the textarea does.
+    $("mirror").replaceChildren(...markJoins(state.text || DEFAULT_TEXT, state), " ");
+  }
+
+  function update(change) {
+    state = { ...state, ...change };
+    save(state);
+    render();
+  }
+
+  $("text").value = state.text;
+  $("text").addEventListener("input", (event) => update({ text: event.target.value }));
+  $("weight").addEventListener("input", (event) => update({ weight: Number(event.target.value) }));
+  toggles.forEach((button) => {
+    const { toggle } = button.dataset;
+    button.addEventListener("click", () => update({ [toggle]: !state[toggle] }));
+  });
+  render();
+</script>
+</body>
+</html>
