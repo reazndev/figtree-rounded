@@ -10,6 +10,7 @@ from pathlib import Path
 from subprocess import check_output
 
 from fontTools.otlLib.builder import (
+    buildCoverage,
     buildLigatureSubstSubtable,
     buildLookup,
     buildPairPosGlyphs,
@@ -29,7 +30,7 @@ from fontTools.varLib.featureVars import sortFeatureList
 
 from rounding import Pen, round_contour, sweep
 
-VERSION = "2.400"
+VERSION = "2.410"
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
 # Up to three f or t join each other, and an i or j that follows them.
@@ -467,9 +468,13 @@ def reach_under(stem, j):
     return hook
 
 
-def join_ij(first, second):
-    j, dot = body_first(second)
-    return [*first, reach_under(body_first(first)[0], j), dot]
+def tucked_j(font, name):
+    """Draw a j that moves closer to an i before it and carries its tail under the stem of i."""
+    glyf, widths = font["glyf"], font["hmtx"]
+    stem, _ = body_first(glyph_contours(glyf, "i", -widths["i"][0]))
+    j, dot = body_first(glyph_contours(glyf, name, -TIGHTENING["ij"]))
+    width = widths[name][0] - TIGHTENING["ij"]
+    return from_contours([reach_under(stem, j), dot]), width
 
 
 def curved_q_counter(counter):
@@ -523,7 +528,6 @@ STYLISTIC = {
     "Th": join_th,
     "TT": join_capitals,
     "Qu": join_qu,
-    "ij": join_ij,
     "rr": join_rr,
 }
 
@@ -533,14 +537,12 @@ def closer(font, pair):
     return round(light + (heavy - light) * (font["OS/2"].usWeightClass - 300) / 500)
 
 
-def join_letters(font, letters, hooked=False, flagged=False):
+def join_letters(font, letters, hooked=False):
     """Walk across the tops of the joined bars, then back along their bases."""
     glyf = font["glyf"]
     tightening = HOOKED_TIGHTENING if hooked else TIGHTENING
     if letters in STYLISTIC:
         a, b = letters
-        if flagged:
-            b += ".ss04"
         width = font["hmtx"][a][0] - tightening.get(letters, 0)
         contours = STYLISTIC[letters](
             glyph_contours(glyf, a), glyph_contours(glyf, b, width)
@@ -600,7 +602,28 @@ def join_letters(font, letters, hooked=False, flagged=False):
     return from_contours([contour, *dot]), width
 
 
-def register(font, tag, subtable, title=None):
+def add_lookup(font, subtable):
+    lookups = font["GSUB"].table.LookupList.Lookup
+    lookups.append(buildLookup([subtable]))
+    return len(lookups) - 1
+
+
+def replace_after(font, before, glyph, lookup):
+    """Apply a lookup to a glyph that follows one of the given glyphs."""
+    rule = otTables.ChainContextSubst()
+    rule.Format = 3
+    ids = font.getReverseGlyphMap()
+    rule.BacktrackCoverage = [buildCoverage(before, ids)]
+    rule.InputCoverage = [buildCoverage([glyph], ids)]
+    rule.LookAheadCoverage = []
+    record = otTables.SubstLookupRecord()
+    record.SequenceIndex = 0
+    record.LookupListIndex = lookup
+    rule.SubstLookupRecord = [record]
+    return rule
+
+
+def register(font, tag, lookups, title=None):
     table = font["GSUB"].table
     record = otTables.FeatureRecord()
     record.FeatureTag = tag
@@ -611,8 +634,7 @@ def register(font, tag, subtable, title=None):
         params.Version = 0
         params.UINameID = font["name"].addName(title)
         record.Feature.FeatureParams = params
-    record.Feature.LookupListIndex = [len(table.LookupList.Lookup)]
-    table.LookupList.Lookup.append(buildLookup([subtable]))
+    record.Feature.LookupListIndex = lookups
     for script in table.ScriptList.ScriptRecord:
         for lang in [
             script.Script.DefaultLangSys,
@@ -642,23 +664,36 @@ def add_features(font, stem):
             font["hmtx"][name][0] + extension,
         )
 
+    for name in ("j", "j.ss04"):
+        add(name.replace("j", "j.tucked"), *tucked_j(font, name))
+    flags["j.tucked"] = "j.tucked.ss04"
+
     # Match runs with a t before the standard lookup consumes the f in them.
+    lookups = {}
     for tag, sequences in (("dlig", (*DISCRETIONARY, *STYLISTIC)), ("liga", LIGATURES)):
         substitutions = {}
         for text in sequences:
             name = "_".join(text)
             add(name, *join_letters(font, text), kind=2)
             substitutions[tuple(text)] = name
-            if text == "ij":
-                flags[name] = name + ".ss04"
-                add(flags[name], *join_letters(font, text, flagged=True), kind=2)
             if "f" in text:
                 hooks[name] = name + ".ss03"
                 add(hooks[name], *join_letters(font, text, hooked=True), kind=2)
-        register(font, tag, buildLigatureSubstSubtable(substitutions))
-    register(font, "ss03", buildSingleSubstSubtable(hooks), "Hooked f")
-    register(font, "ss04", buildSingleSubstSubtable(flags), "Flagged j")
+        lookups[tag] = [add_lookup(font, buildLigatureSubstSubtable(substitutions))]
     font.setGlyphOrder(glyf.glyphOrder)
+    # Tuck in the j last, so that the i before it can join an f or t first.
+    tuck = add_lookup(font, buildSingleSubstSubtable({"j": "j.tucked"}))
+    before = ["i", *("_".join(run) for run in RUNS if run.endswith("i"))]
+    lookups["dlig"].append(add_lookup(font, replace_after(font, before, "j", tuck)))
+    for tag, indices in lookups.items():
+        register(font, tag, indices)
+    for tag, mapping, title in (
+        ("ss03", hooks, "Hooked f"),
+        ("ss04", flags, "Flagged j"),
+    ):
+        register(
+            font, tag, [add_lookup(font, buildSingleSubstSubtable(mapping))], title
+        )
     sortFeatureList(font["GSUB"].table)
 
 
@@ -693,10 +728,10 @@ def outer_letters(name):
 
 
 def pair_kerning(font):
-    """Kern every join like the letters at its two ends, and move the CLOSER pairs."""
+    """Kern joins and the tucked j like the letters at their ends, and move the CLOSER pairs."""
     names = font.getGlyphOrder()
     pairs = {}
-    for join in (name for name in names if "_" in name):
+    for join in (name for name in names if "_" in name or name.startswith("j.tucked")):
         first, last = outer_letters(join)
         for name in names:
             pairs[name, join] = kerning(font, name, first)
@@ -757,8 +792,8 @@ def space_heavy_terminals(font, pairs):
     )
     tails = ["q"]
     if font["post"].italicAngle:
-        tails.append("j")
-        space(["j"], j_forms(font), 45)
+        tails += ["j", "j.tucked"]
+        space(["j", "j.tucked"], j_forms(font), 45)
         space(["g"], j_forms(font), 22)
         space(f_ends, ["T"], 22)
     space(tails, [name for name in f_forms if name.endswith(".ss03")], 24)

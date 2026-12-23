@@ -19,6 +19,7 @@ from build import (
     LIGATURES,
     MERGED,
     ROOT,
+    RUNS,
     TIGHTENING,
     glyph_contours,
 )
@@ -129,18 +130,8 @@ def check_spacing(font, shaper):
         *CLOSER,
     ):
         for features in ({}, {"ss03": True, "ss04": True}):
-            buf = layout(shaper, pair, {**features, "liga": False})
-            left, right = [
-                outline(font, shaper.glyph_to_string(g.codepoint))
-                for g in buf.glyph_infos
-            ]
-            offset = buf.glyph_positions[0].x_advance
-            overlap = pathops.op(
-                left,
-                right.transform(1, 0, 0, 1, offset, 0),
-                pathops.PathOp.INTERSECTION,
-            )
-            assert overlap.area < 1, (pair, features)
+            features = {**features, "liga": False}
+            assert not overlap(font, shaper, pair, features), (pair, features)
 
 
 def check_hooks(font):
@@ -178,6 +169,37 @@ def check_hooks(font):
             offset -= tightened(letter + following, HOOKED_TIGHTENING)
 
 
+def check_tucked_j(font, shaper):
+    """Follow every glyph that ends in i with a j, which has to reach under it untouched."""
+    for run in ("", *RUNS):
+        text = run.removesuffix("j").removesuffix("i") + "ij"
+        for hooked in (False, True):
+            for flagged in (False, True):
+                features = {"dlig": True, "ss03": hooked, "ss04": flagged}
+                names = shape(shaper, text, features)
+                assert names[-1] == "j.tucked" + ".ss04" * flagged, (text, names)
+                assert names[:-1] == shape(shaper, text[:-1], features), text
+                separate = advance(shaper, "ij", {}) - font["hmtx"]["i"][0]
+                extra = font["hmtx"]["j.ss04"][0] - font["hmtx"]["j"][0]
+                expected = separate - TIGHTENING["ij"] + extra * flagged
+                assert font["hmtx"][names[-1]][0] == expected, text
+                assert not overlap(font, shaper, text, features), text
+        assert shape(shaper, text, {})[-1] == "j", text
+    for name in ("j.tucked", "j.tucked.ss04"):
+        assert contours(font, name) == 2, name
+
+
+def overlap(font, shaper, text, features):
+    """Tell whether the last two glyphs of a text touch."""
+    buf = layout(shaper, text, features)
+    left, right = [
+        outline(font, shaper.glyph_to_string(g.codepoint)) for g in buf.glyph_infos[-2:]
+    ]
+    offset = buf.glyph_positions[-2].x_advance
+    moved = right.transform(1, 0, 0, 1, offset, 0)
+    return pathops.op(left, moved, pathops.PathOp.INTERSECTION).area >= 1
+
+
 def check(path, original):
     ots.sanitize(str(path), check=True, capture_output=True)
     font = TTFont(path)
@@ -201,6 +223,7 @@ def check(path, original):
     check_heights(font, original)
     check_overshoot(font)
     check_spacing(font, shaper)
+    check_tucked_j(font, shaper)
     q, qu = font["glyf"]["Q"], font["glyf"]["Q_u"]
     assert (
         q.coordinates[q.endPtsOfContours[0] + 1 :]
@@ -235,7 +258,6 @@ def check(path, original):
         ("Th", 1),
         ("TT", 1),
         ("Qu", 3),
-        ("ij", 4),
         ("rr", 1),
     ):
         name = "_".join(text)
@@ -259,9 +281,7 @@ def check(path, original):
         separate = sum(font["hmtx"][letter][0] for letter in pair)
         assert advance(shaper, pair, {"liga": False}) < separate, pair
     assert shape(shaper, "article", {"dlig": True}) == [*"ar", "t_i", *"cle"]
-    assert shape(shaper, "ij", {"dlig": True, "ss04": True}) == ["i_j.ss04"]
     assert shape(shaper, "fj", {"ss04": True}) == ["f_j"]
-    assert contours(font, "i_j.ss04") == 4
     for text in LIGATURES + DISCRETIONARY:
         name = "_".join(text)
         count = 1 + (text.endswith(("i", "j")) and not text.endswith(MERGED))
