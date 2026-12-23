@@ -8,12 +8,12 @@ Six weights from Light to ExtraBold, each with an italic. Use `fonts/ttf` for de
 
 ## Letter styles and ligatures
 
-Try "The", "Quiet", "vrij" and "arrow" with discretionary ligatures on and off.
+Try "The", "Quiet", "vrij", "arrow" and "ATTIC" with discretionary ligatures on and off.
 
 | OpenType setting | Effect | Default |
 | --- | --- | --- |
-| `liga` | Joins fi, ff and ffi | On |
-| `dlig` | Joins ft, fft, tt, tf, ti, tti, fti, tfi, Th, Qu, ij and rr | Off |
+| `liga` | Joins up to three f, and an i or j after them. The last f arches over the i or j and ends in its dot | On |
+| `dlig` | Does the same for runs of f and t, such as tt, ti, tj, tfi and ftfi. Also joins Th, TT, Qu, ij and rr | Off |
 | `ss03` | Gives f a leftward hook below the baseline, including in ligatures | Off |
 | `ss04` | Adds a short rightward stroke at the top of j, ȷ and ĵ | Off |
 

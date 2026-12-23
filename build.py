@@ -1,10 +1,12 @@
 """Build the static family from the last complete set of rounded outlines."""
 
+from cmath import phase, rect
 from copy import deepcopy
+from dataclasses import dataclass
 from io import BytesIO
-from math import asin, atan2, ceil, cos, pi, radians, sin, sqrt, tan
+from itertools import product
+from math import acos, asin, atan2, copysign, cos, inf, pi, radians, sin, sqrt, tan
 from pathlib import Path
-from string import ascii_letters
 from subprocess import check_output
 
 from fontTools.otlLib.builder import (
@@ -16,206 +18,64 @@ from fontTools.otlLib.builder import (
 )
 from fontTools.ttLib import TTFont
 from fontTools.ttLib.tables import otTables
-from fontTools.ttLib.tables._g_l_y_f import Glyph, GlyphCoordinates
+from fontTools.ttLib.tables._g_l_y_f import (
+    USE_MY_METRICS,
+    Glyph,
+    GlyphComponent,
+    GlyphCoordinates,
+)
 from fontTools.ttLib.tables.ttProgram import Program
 from fontTools.varLib.featureVars import sortFeatureList
 
-RADIUS_INCREASE = 0.12
+from rounding import Pen, round_contour, sweep
+
+VERSION = "2.400"
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
-DISCRETIONARY = ("ft", "fft", "tt", "tf", "ti", "tti", "fti", "tfi")
-LIGATURES = ("ffi", "ff", "fi")
+# Up to three f or t join each other, and an i or j that follows them.
+RUNS = [
+    "".join(letters) + end
+    for count in (3, 2, 1)
+    for letters in product("ft", repeat=count)
+    for end in ("i", "j", "")
+    if count > 1 or end
+]
+LIGATURES = [run for run in RUNS if "t" not in run]
+DISCRETIONARY = [run for run in RUNS if "t" in run]
+# How far the second letter of a join moves toward the first. The joins of f and t leave about as
+# much room between their strokes as ij does.
+TIGHTENING = {
+    "rr": 76,
+    "ij": 52,
+    "TT": 160,
+    "Th": 110,
+    "tt": 66,
+    "tf": 66,
+    "ft": 48,
+    "ff": 46,
+    "fi": 160,
+    "fj": 160,
+    "ti": 32,
+    "tj": 20,
+}
+# The tail of a hooked f takes the place where the tail of j would go.
+HOOKED_TIGHTENING = TIGHTENING | {"fj": 46}
+# The f of these pairs bends over the next letter and ends in its dot, which it tops by the crest.
+MERGED = ("fi", "fj")
+CREST = 14
+# How much closer these pairs move in Light and in ExtraBold. The gaps in tj and fj then match fi,
+# and those in TX and XT match TT.
+CLOSER = {"tj": (71, 47), "fj": (40, 20), "TX": (25, 64), "XT": (25, 64)}
+# The tops of the crossbar of f and t, and of b, d, h, k and l.
+BAR_TOP = 500
+ASCENDER = 700
+# How far a curved stroke reaches past its original end, as a share of its width. The openings
+# of a and e have less room than those of s.
+EXTENSION = 0.15
+S_EXTENSION = 0.25
 
 
-def arc(a, b, c, cap=False):
-    """Split a circular conic at its midpoint, preserving both tangents."""
-    u, v = a - b, c - b
-    if min(abs(u), abs(v)) < 5 or (not cap and abs(abs(u) - abs(v)) > 2):
-        return [b]
-    cosine = (u * v.conjugate()).real / (abs(u) * abs(v))
-    if not -0.83 < cosine < 0.94:
-        return [b]
-    weight = sqrt((1 - cosine) / 2)
-    left = b + u / (1 + weight)
-    right = b + v / (1 + weight)
-    if weight >= 0.55:
-        return [left, right]
-    # Adjacent off-curve points imply their midpoint in TrueType.
-    mid = (left + right) / 2
-    return arc(a, left, mid) + arc(mid, right, c)
-
-
-def round_tip(points, indices, radius, u, v):
-    """Fit a semicircle to both sides of a curved stroke when space permits."""
-    before, start, left, _, _, right, end, after = indices
-    sides = ((before, start, left, u), (after, end, right, v))
-    a, b = points[left], points[right]
-    depths = [
-        min(radius * 0.9, abs(points[h] - points[c]) * 0.68) for h, _, c, _ in sides
-    ]
-
-    def unit(vector):
-        return vector / abs(vector)
-
-    # Include the approach to the tip so that short handles don't set its angle.
-    previous, following = points[before - 1], points[(after + 1) % len(points)]
-    axis = unit(u + v + 0.7 * (unit(previous - a) + unit(following - b)))
-    center = (a + b) / 2 + axis * (sum(depths) / 2 + radius * 0.22)
-    normal = radius * axis * 1j
-    anchors = (center - normal, center + normal)
-    space = [((q - p) / axis).real for q, p in zip((previous, following), anchors)]
-    if min(space) > radius * 0.45:
-        for (handle, anchor, corner, _), p in zip(sides, anchors):
-            length = ((points[handle] - p) / axis).real
-            points[handle] = p + axis * max(length, radius * 0.22)
-            points[anchor] = p
-            points[corner] = p - axis * radius
-    else:
-        # Tight hooks cannot fit a full circle without folding back on themselves.
-        for (_, anchor, corner, direction), depth in zip(sides, depths):
-            points[anchor] = points[corner] + direction * depth
-            points[corner] = points[anchor] - direction * radius * 0.81
-
-
-def shape_terminals(points, on, stem):
-    """Find the pair of rounded corners at the end of a stroke."""
-    n = len(points)
-    tips = []
-    for i in range(n):
-        indices = [(i + k) % n for k in range(-3, 5)]
-        before, start, left, first, last, right, end, after = indices
-        if [on[k] for k in indices[1:-1]] != [1, 0, 1, 1, 0, 1]:
-            continue
-        a, b = points[left], points[right]
-        span = abs(b - a)
-        u, v = points[start] - a, points[end] - b
-        if not span or min(abs(u), abs(v)) < 3:
-            continue
-        u, v = u / abs(u), v / abs(v)
-        if abs(u - v) > 0.38 or ((b - a) / u).imag < span * 0.65:
-            continue
-        radius = span / 2
-        # Only close short flats on symbols and smaller auxiliary forms.
-        full_size = stem and 0.55 * stem <= span <= 1.45 * stem
-        if not full_size and (
-            not on[before]
-            or not on[after]
-            or abs(u - v) > 0.05
-            or not 0 < abs(points[first] - points[last]) < span * 0.24
-            or abs(((b - a) / u).real) > span * 0.25
-            or min(abs(points[before] - a), abs(points[after] - b)) < span
-        ):
-            continue
-        if not on[before] and not on[after]:
-            round_tip(points, indices, radius, u, v)
-            tips.append(indices)
-        elif on[before] and on[after]:
-            # The inside of a spur must stop before it meets the bowl.
-            run = abs(points[before] - a), abs(points[after] - b)
-            if min(run) < radius * 0.45:
-                continue
-            # Tilt the end of a diagonal stroke to follow its centre line.
-            axis = (u + v) / abs(u + v)
-            tilt = ((b - a) / axis).real / 2
-            if abs(tilt) > radius * 0.28:
-                a += axis * tilt
-                b -= axis * tilt
-                points[left], points[right] = a, b
-                radius = abs(b - a) / 2
-            points[start] = a + u * min(radius, 0.8 * run[0])
-            points[end] = b + v * min(radius, 0.8 * run[1])
-        else:
-            continue
-        points[first] = points[last] = (points[left] + points[right]) / 2
-    return tips
-
-
-def expand_corners(points, on):
-    """Increase corner radii along straight edges without moving the edges."""
-    n = len(points)
-    original = points.copy()
-    for i, corner in enumerate(original):
-        if on[i] or not all(on[(i + j) % n] for j in (-2, -1, 1, 2)):
-            continue
-        left, right = i - 1, (i + 1) % n
-        # Reserve space for the corner at the other end of each edge.
-        room = min(
-            abs(original[left] - original[i - 2]),
-            abs(original[right] - original[(i + 2) % n]),
-        )
-        reach = max(abs(points[left] - corner), abs(points[right] - corner))
-        if room < 3 or reach < 5:
-            continue
-        growth = min(RADIUS_INCREASE, room / (3 * reach))
-        for j in (left, right):
-            points[j] += (points[j] - corner) * growth
-
-
-def fit_bends(points, on, tips, slope):
-    """Replace each bowl segment in contour order, including wraparound."""
-    n = len(points)
-    bends = {}
-    for indices in tips:
-        start, left, _, limit, _, _, right, end = indices
-        while not on[start]:
-            start = (start - 1) % n
-        while not on[end]:
-            end = (end + 1) % n
-        # A bowl has horizontal tangents on both sides of its widest bend.
-        joins = ((start - 1, start), ((end + 1) % n, end))
-        if any(on[h] or abs(points[h].imag - points[a].imag) > 8 for h, a in joins):
-            continue
-        curve = bowl_end(
-            points[start],
-            points[end],
-            points[left],
-            points[right],
-            points[limit],
-            slope,
-        )
-        if not curve:
-            continue
-        for handle, anchor in joins:
-            if abs(points[handle].imag - points[anchor].imag) > 1:
-                points[handle] = complex(points[handle].real, points[anchor].imag)
-        bends[start] = curve
-        for offset in range(1, (end - start) % n + 1):
-            bends[(start + offset) % n] = ()
-    return bends
-
-
-def round_contour(points, on, inset, stem, slope):
-    n = len(points)
-    tips = shape_terminals(points, on, stem)
-    expand_corners(points, on)
-
-    bends = fit_bends(points, on, tips, slope)
-
-    for i, b in enumerate(points):
-        if i in bends:
-            yield from bends[i]
-            continue
-        a, c = points[i - 1], points[(i + 1) % n]
-        if not on[i] and on[i - 1] and on[(i + 1) % n]:
-            yield from (
-                (p, 0)
-                for p in arc(a, b, c, a == points[i - 2] or c == points[(i + 2) % n])
-            )
-        elif on[i] and a != b and b != c:
-            # Short fillets keep the counters open in heavy weights.
-            u, v = a - b, c - b
-            d = min(inset, abs(u) / 4, abs(v) / 4)
-            if d >= 3 and abs(u / abs(u) + v / abs(v)) > 0.5:
-                yield b + u / abs(u) * d, 1
-                yield b, 0
-                yield b + v / abs(v) * d, 1
-            else:
-                yield b, 1
-        elif not (on[i] and on[i - 1] and a == b):
-            yield b, on[i]
-
-
-def smooth(glyph, inset, stem, slope):
+def smooth(glyph, pen):
     coords = GlyphCoordinates()
     flags = bytearray()
     ends = []
@@ -223,7 +83,7 @@ def smooth(glyph, inset, stem, slope):
     for end in glyph.endPtsOfContours:
         points = [complex(x, y) for x, y in glyph.coordinates[start : end + 1]]
         on = [flag & 1 for flag in glyph.flags[start : end + 1]]
-        for point, flag in round_contour(points, on, inset, stem, slope):
+        for point, flag in round_contour(points, on, pen):
             coords.append((round(point.real), round(point.imag)))
             flags.append(flag)
         ends.append(len(coords) - 1)
@@ -231,55 +91,133 @@ def smooth(glyph, inset, stem, slope):
     glyph.coordinates, glyph.flags, glyph.endPtsOfContours = coords, flags, ends
 
 
-def sweep(point, x, y, r, start, stop):
-    # Each quadratic control lies at the intersection of its two tangents.
-    count = ceil(abs(stop - start) / (pi / 8))
-    step = (stop - start) / count
-    scale = 1 / cos(step / 2)
-    for i in range(count):
-        angle = start + (i + 1) * step
-        mid = angle - step / 2
-        point(x + r * scale * cos(mid), y + r * scale * sin(mid), 0)
-        point(x + r * cos(angle), y + r * sin(angle), 1)
+def shape_source(font, stem):
+    """Correct the source outlines that leave no room for round ends."""
+    glyf = font["glyf"]
+    slope = tan(radians(-font["post"].italicAngle))
+    raise_t(glyf["t"], slope)
+    for name in ("dcroat", "hbar"):
+        thin_bar(glyf[name], stem, slope)
+    for name in ("lslash", "lslash.ss02", "Lslash"):
+        fit_slash(glyf[name], slope)
+    for name in ("uni0327", "uni0328"):
+        raise_neck(glyf[name], 0.65 * stem, slope)
+    # The leg of A leans, so its middle lies further left where the ogonek enters it.
+    glyf["Aogonek"].components[1].x -= round(0.1 * stem)
+    for name, base, mark in (
+        ("Aacute", "A", "acutecomb"),
+        ("tcaron", "t", "uni030C.alt"),
+    ):
+        reuse_letter(glyf, name, base, mark)
 
 
-def bowl_end(start, end, left, right, limit, slope):
-    """Follow one circular spine through the bend and around the tip."""
-    center = (start + end) / 2
-    tip = (
-        complex(round(left.real), round(left.imag))
-        + complex(round(right.real), round(right.imag))
-    ) / 2
-    dx = (tip - center).real - slope * (tip - center).imag
-    dy = (center - tip).imag
-    reach, drop = abs(dx), abs(dy)
-    cap = abs((start - end).imag) / 2
-    if not drop or not cap or dx * (start - end).imag <= 0 or drop > reach:
-        return []
-    sx, sy = (1 if dx > 0 else -1), (1 if dy > 0 else -1)
-    # Tight hooks must leave the same clearance for the neighbouring letter.
-    if reach < 1.4 * cap:
-        room = sx * (limit.real - center.real + slope * dy)
-        reach = min(reach, room - cap * sqrt(1 + slope**2))
-        if reach <= 0:
-            return []
-        drop = min(drop, reach**2 / (3 * cap))
-    radius = (reach**2 + drop**2) / (2 * drop)
-    if radius < cap * 1.25:
-        return []
-    angle = asin(1 - drop / radius)
-    curve = []
+def raise_t(glyph, slope):
+    """Bring the top of t up to the height of b, d, h, k and l."""
+    top = max(y for _, y in glyph.coordinates)
+    for i, (x, y) in enumerate(glyph.coordinates):
+        if y > BAR_TOP + 20:
+            glyph.coordinates[i] = x + slope * (ASCENDER - top), y + ASCENDER - top
 
-    def point(x, y, on):
-        curve.append((center + complex(sx * x + slope * sy * y, sy * y), on))
 
-    point(0, cap, 1)
-    sweep(point, 0, -radius, radius + cap, pi / 2, angle)
-    sweep(point, reach, -drop, cap, angle, angle - pi)
-    sweep(point, 0, -radius, radius - cap, angle, pi / 2)
-    if sx != sy:
-        curve.reverse()
-    return curve
+def thin_bar(glyph, stem, slope):
+    """Lower the top edge of the bar so that the stem above it can end in a half circle."""
+    edges = {y for _, y in glyph.coordinates if BAR_TOP + 20 < y < ASCENDER}
+    # Only a corner of the bar has its control point on an edge.
+    controls = (y for (_, y), on in zip(glyph.coordinates, glyph.flags) if not on & 1)
+    top = max(edges.intersection(controls))
+    target = min(top, max(min(edges) + 0.48 * stem, ASCENDER - 0.5 * stem))
+    for i, (x, y) in enumerate(glyph.coordinates):
+        if y == top:
+            glyph.coordinates[i] = x + slope * (target - top), target
+
+
+def fit_slash(glyph, slope):
+    """Narrow and lengthen a slash that sticks out too little to end in half circles."""
+    points, flags = glyph.coordinates, glyph.flags
+    n = len(points)
+    runs = [[(start + k) % n for k in range(8)] for start in range(n)]
+    halves = [
+        run
+        for run in runs
+        if [flags[i] & 1 for i in run] == [1, 1, 0, 1, 1, 0, 1, 1]
+        and 0.3 < abs(steepness(points[run[0]], points[run[1]])) < 1
+    ]
+    height = max(abs(points[half[-1]][1] - points[half[0]][1]) for half in halves)
+    reach = min(abs(points[half[3]][0] - points[half[0]][0]) for half in halves)
+    if height < 1.7 * reach:
+        return
+    longer = 12
+    ratio = 1.35 * (reach + longer) / height
+    for half in halves:
+        (ax, ay), (bx, by) = points[half[0]], points[half[-1]]
+        lean = steepness(points[half[0]], points[half[1]])
+        outward = copysign(longer, points[half[3]][0] - ax)
+        for i in half:
+            x, y = points[i]
+            offset = y - (ay + by) / 2 - lean * (x - (ax + bx) / 2)
+            shift = offset * (ratio - 1)
+            push = outward if i in half[1:-1] else 0
+            points[i] = round(x + slope * shift + push), round(y + shift + lean * push)
+
+
+def steepness(start, end):
+    return (end[1] - start[1]) / (end[0] - start[0]) if end[0] != start[0] else inf
+
+
+def raise_neck(glyph, top, slope):
+    """Redraw the top of a cedilla or ogonek as an upright neck that ends inside the letter."""
+    points = glyph.coordinates
+    n = len(points)
+    ends = [
+        [(i + k) % n for k in range(6)]
+        for i in range(n)
+        if [glyph.flags[(i + k) % n] & 1 for k in range(6)] == [1, 0, 1, 1, 0, 1]
+    ]
+    end = max(ends, key=lambda end: sum(points[i][1] for i in end))
+    left, right = points[end[0]][0], points[end[-1]][0]
+    arm = (right - left) / 4
+    neck = dict(
+        zip(
+            end,
+            [
+                (left, top - arm),
+                (left, top),
+                (left + arm, top),
+                (right - arm, top),
+                (right, top),
+                (right, top - arm),
+            ],
+        )
+    )
+    # A curve that leads into the neck has to arrive upright.
+    for i, x in ((end[0] - 1, left), ((end[-1] + 1) % n, right)):
+        if not glyph.flags[i] & 1:
+            neck[i] = x, points[i][1]
+    for i, (x, y) in neck.items():
+        points[i] = x + slope * y, y
+
+
+def reuse_letter(glyf, name, base, mark):
+    """Replace a separately drawn accented letter with its parts, keeping the accent in place."""
+    glyph = glyf[name]
+    if glyph.isComposite():
+        return
+    accent = max(glyph_contours(glyf, name), key=lambda c: min(y for _, y, _ in c))
+    (source,) = glyph_contours(glyf, mark)
+    offset = [min(p[k] for p in accent) - min(p[k] for p in source) for k in (0, 1)]
+    composite = Glyph()
+    composite.numberOfContours = -1
+    composite.components = [
+        component(base, 0, 0, USE_MY_METRICS),
+        component(mark, *offset, 0),
+    ]
+    glyf[name] = composite
+
+
+def component(name, x, y, flags):
+    part = GlyphComponent()
+    part.glyphName, part.x, part.y, part.flags = name, x, y, flags
+    return part
 
 
 def shoulder_end(points):
@@ -287,45 +225,112 @@ def shoulder_end(points):
     return next(i for i in range(11, len(points)) if points[i][1] == 500)
 
 
+@dataclass(frozen=True)
+class Arch:
+    """The quarter circle at the top of f, before the italic slant."""
+
+    left: float
+    x: float
+    y: float
+    radius: float
+    stem: float
+    reach: float
+    slope: float
+
+    def slant(self, x, y):
+        return x + self.slope * (y - BAR_TOP), y
+
+    def upright(self, x, y):
+        return complex(x - self.slope * (y - BAR_TOP), y)
+
+
+def measure_arch(shoulder, left, right):
+    """Measure the shoulder of f between the points where its stem leaves the crossbar."""
+    x = left[0]
+    slope = (shoulder[0][0] - x) / (shoulder[0][1] - BAR_TOP)
+    top = max(point[1] for point in shoulder)
+    stem = (right[0] - x) / 2
+    reach = max(p[0] - slope * (p[1] - BAR_TOP) for p in shoulder) - x - 2 * stem
+    # Keep the original reach. Open the bend in heavy weights to leave room inside.
+    radius = max(stem + 22, reach / (1 + sin(radians(30))))
+    return Arch(x, x + stem + radius, top - stem - radius, radius, stem, reach, slope)
+
+
 def draw_f_shoulder(f):
     """Use concentric arcs and a semicircular cap the width of the stem."""
     points = f.coordinates
     right = shoulder_end(points)
-    left = points[10][0]
-    slope = (points[11][0] - left) / (points[11][1] - 500)
-    shoulder = points[11:right]
-    top = max(y for _, y in shoulder)
-    stem = (points[right][0] - left) / 2
-    reach = max(x - slope * (y - 500) for x, y in shoulder) - left - 2 * stem
-
-    # Keep the original reach. Open the bend in heavy weights to leave room inside.
-    radius = max(stem + 22, reach / (1 + sin(radians(30))))
-    turn = asin(reach / radius - 1)
-    cx, cy = left + stem + radius, top - stem - radius
+    arch = measure_arch(points[11:right], points[10], points[right])
+    radius, stem = arch.radius, arch.stem
     coords, flags = [], bytearray()
 
     def point(x, y, on):
-        coords.append((round(x + slope * (y - 500)), round(y)))
+        x, y = arch.slant(x, y)
+        coords.append((round(x), round(y)))
         flags.append(on)
 
-    point(left, cy, 1)
-    angle = pi / 2 - turn
-    sweep(point, cx, cy, radius + stem, pi, pi / 2)
-    sweep(point, cx, cy, radius + stem, pi / 2, angle)
+    point(arch.left, arch.y, 1)
+    angle = pi / 2 - asin(arch.reach / radius - 1)
+    sweep(point, arch.x, arch.y, radius + stem, pi, pi / 2)
+    sweep(point, arch.x, arch.y, radius + stem, pi / 2, angle)
     sweep(
         point,
-        cx + radius * cos(angle),
-        cy + radius * sin(angle),
+        arch.x + radius * cos(angle),
+        arch.y + radius * sin(angle),
         stem,
         angle,
         angle - pi,
     )
-    sweep(point, cx, cy, radius - stem, angle, pi / 2)
-    sweep(point, cx, cy, radius - stem, pi / 2, pi)
+    sweep(point, arch.x, arch.y, radius - stem, angle, pi / 2)
+    sweep(point, arch.x, arch.y, radius - stem, pi / 2, pi)
 
     f.coordinates = GlyphCoordinates(points[:11] + coords + points[right:])
     f.flags = f.flags[:11] + flags + f.flags[right:]
     f.endPtsOfContours = [len(f.coordinates) - 1]
+
+
+def hang_dot(arch, dot):
+    """Bend f over the next letter in a stroke as wide as its stem, and end it in the dot."""
+    xs, ys = [arch.upright(x, y).real for x, y, _ in dot], [y for _, y, _ in dot]
+    size = (max(ys) - min(ys)) / 2
+    ball = complex(min(xs) + max(xs), min(ys) + max(ys)) / 2
+    outline = []
+
+    def point(x, y, on):
+        outline.append((*arch.slant(x, y), on))
+
+    def bow(center, radius, start, stop):
+        sweep(point, center.real, center.imag, radius, start, stop)
+
+    width = 2 * arch.stem
+    top = ball.imag + size + CREST
+    reach = ball.real - arch.left
+    # One circle can run from the upright stem into the ball. Where the ball is so far away that this
+    # circle would start below the crossbar, a smaller one rises to the top and a flatter one falls.
+    rise = min(
+        reach + CREST - sqrt(2 * CREST * (reach - size)),
+        top - BAR_TOP - 14,
+    )
+    fall = ((reach - rise) ** 2 + (size + CREST) ** 2 - size**2) / (2 * CREST)
+    bend = complex(arch.left + rise, top - rise)
+    center = complex(bend.real, top - fall)
+    turn = phase(ball - center)
+    # The hollow beside the ball is a circle that touches the ball and the inner edge.
+    hollow = (rise - width) / 2
+    near, far = fall - width - hollow, fall - size
+    back = turn + acos((near**2 + far**2 - (hollow + size) ** 2) / (2 * near * far))
+    pit = center + rect(near, back)
+    leave = phase(ball - pit)
+
+    point(arch.left, bend.imag, 1)
+    bow(bend, rise, pi, pi / 2)
+    bow(center, fall, pi / 2, turn)
+    bow(ball, size, turn, leave - pi)
+    bow(pit, hollow, leave, back)
+    if back < pi / 2:
+        bow(center, fall - width, back, pi / 2)
+    bow(bend, rise - width, max(back, pi / 2), pi)
+    return outline
 
 
 def hooked_f(glyf):
@@ -390,11 +395,15 @@ def from_contours(contours):
     return glyph
 
 
-def stem_at(stem, y):
+def body_first(contours):
+    """Put the body of i or j before its dot."""
+    return sorted(contours, key=lambda contour: min(y for _, y, _ in contour))
+
+
+def stem_at(low, high, y):
     # Intersect the left edge of the upright or italic stem with the crossbar.
-    x, base, _ = stem[2]
-    slope = (stem[3][0] - x) / (stem[3][1] - base)
-    return (x + slope * (y - base), y, 1)
+    slope = (high[0] - low[0]) / (high[1] - low[1])
+    return (low[0] + slope * (y - low[1]), y, 1)
 
 
 def horizontal_cap(x, y, radius, direction):
@@ -413,19 +422,25 @@ def horizontal_cap(x, y, radius, direction):
 
 def join_th(first, second):
     (t,), (h,) = first, second
-    return [t[:10] + h[6:] + h[:3] + [stem_at(h, t[16][1])] + t[16:]]
+    return [t[:10] + h[6:] + h[:3] + [stem_at(h[2], h[3], t[16][1])] + t[16:]]
+
+
+def join_capitals(first, second):
+    (t,), (other,) = first, second
+    return [t[:10] + other[10:] + other[:4] + t[16:]]
 
 
 def join_rr(first, second):
     (r,), (other,) = first, second
-    # Carry the first shoulder into the second stem at its original thickness.
-    return [r[:13] + other[6:] + other[:3] + [stem_at(other, r[17][1])] + r[17:]]
+    # Carry the first shoulder into the second stem at its original thickness. It levels out only
+    # at the stem, so its top stays one curve.
+    edge = stem_at(other[2], other[3], r[17][1])
+    return [r[:12] + other[6:] + other[:3] + [edge] + r[17:]]
 
 
-def join_ij(first, second):
-    j, dot = sorted(second, key=lambda c: min(y for _, y, _ in c))
-    stem = min(first, key=lambda c: min(y for _, y, _ in c))
-    # Turn the stem through a quarter circle before reaching under the i.
+def reach_under(stem, j):
+    """Carry the tail of j under the stem before it, so that both end flush on the left."""
+    # Turn through a quarter circle before running level.
     left = next(i for i, (_, y, _) in enumerate(j) if y == 500) - 2
     right = max(i for i, (_, _, on) in enumerate(j) if on)
     x, y, _ = j[left]
@@ -433,7 +448,7 @@ def join_ij(first, second):
     width = j[right][0] - x - slope * (j[right][1] - y)
     bottom = j[0][1]
     tip = (stem[0][0] + stem[-1][0]) / 2
-    # Leave room for the cap even when the italic stem leans over the i.
+    # Leave room for the cap even when the italic j leans over the stem.
     room = x + slope * (bottom - y) - tip
     outer = min(-bottom, room + width - 12)
     cy = bottom + outer
@@ -449,7 +464,12 @@ def join_ij(first, second):
     hook.extend(j[left + 1 : right])
     point(cx + outer, cy, 1)
     sweep(point, cx, cy, outer, 0, -pi / 2)
-    return [*first, hook, dot]
+    return hook
+
+
+def join_ij(first, second):
+    j, dot = body_first(second)
+    return [*first, reach_under(body_first(first)[0], j), dot]
 
 
 def curved_q_counter(counter):
@@ -499,17 +519,29 @@ def join_qu(first, second):
     ]
 
 
-STYLISTIC = {"Th": join_th, "Qu": join_qu, "ij": join_ij, "rr": join_rr}
+STYLISTIC = {
+    "Th": join_th,
+    "TT": join_capitals,
+    "Qu": join_qu,
+    "ij": join_ij,
+    "rr": join_rr,
+}
+
+
+def closer(font, pair):
+    light, heavy = CLOSER.get(pair, (0, 0))
+    return round(light + (heavy - light) * (font["OS/2"].usWeightClass - 300) / 500)
 
 
 def join_letters(font, letters, hooked=False, flagged=False):
     """Walk across the tops of the joined bars, then back along their bases."""
     glyf = font["glyf"]
+    tightening = HOOKED_TIGHTENING if hooked else TIGHTENING
     if letters in STYLISTIC:
         a, b = letters
         if flagged:
             b += ".ss04"
-        width = font["hmtx"][a][0] - {"rr": 76, "ij": 52}.get(letters, 0)
+        width = font["hmtx"][a][0] - tightening.get(letters, 0)
         contours = STYLISTIC[letters](
             glyph_contours(glyf, a), glyph_contours(glyf, b, width)
         )
@@ -519,11 +551,14 @@ def join_letters(font, letters, hooked=False, flagged=False):
         if letters[0] == "t"
         else glyf["f"].coordinates[3][1]
     )
-    upper, lower, dot = [], [], []
+    points, upper, lower, dot = [], [], [], []
     width = 0
     for pos, letter in enumerate(letters):
         name = "f.ss03" if hooked and letter == "f" else letter
-        points, *extra = glyph_contours(glyf, name, width)
+        before = points
+        points, *extra = body_first(glyph_contours(glyf, name, width))
+        pair = letters[pos : pos + 2]
+        width += font["hmtx"][letter][0] - closer(font, pair) - tightening.get(pair, 0)
         if letter in "ft":
             # Each end of the original bar has six points between the stem edges.
             left = next(
@@ -540,16 +575,26 @@ def join_letters(font, letters, hooked=False, flagged=False):
             )
             for i in (left - 7, left - 6, left - 5, right + 5, right + 6, right + 7):
                 points[i] = points[i][0], bottom, points[i][2]
+            if pair in MERGED:
+                _, dot = body_first(glyph_contours(glyf, pair[1], width))
+                arch = measure_arch(
+                    points[left + 1 : right], points[left], points[right]
+                )
+                shoulder = hang_dot(arch, dot)
+                points[left + 1 : right] = shoulder
+                right = left + 1 + len(shoulder)
             start = left if pos else 0
             stop = right + 1 if pos + 1 < len(letters) else right + 7
             upper.extend(points[start:stop])
             lower.append(points[right + 7 :] + (points[: left - 6] if pos else []))
         else:
-            # The final i keeps its right side. Split the left stem at the bar.
-            dot = extra
-            upper.extend(points[6:] + points[:3])
-            upper.append(stem_at(points, bottom))
-        width += font["hmtx"][letter][0]
+            # The final i or j keeps its right side. Split the left stem at the bar.
+            dot = [] if letters[pos - 1 :] in MERGED else extra
+            if letters[pos - 1 :] == "fj" and not hooked:
+                points = reach_under(before, points)
+            corner = next(i for i, (_, y, _) in enumerate(points) if y == BAR_TOP)
+            upper.extend(points[corner + 2 :] + points[: corner - 1])
+            upper.append(stem_at(points[corner - 2], points[corner - 1], bottom))
 
     contour = upper + [point for portion in reversed(lower) for point in portion]
     return from_contours([contour, *dot]), width
@@ -597,7 +642,7 @@ def add_features(font, stem):
             font["hmtx"][name][0] + extension,
         )
 
-    # Match fft before the standard ff lookup consumes its first two letters.
+    # Match runs with a t before the standard lookup consumes the f in them.
     for tag, sequences in (("dlig", (*DISCRETIONARY, *STYLISTIC)), ("liga", LIGATURES)):
         substitutions = {}
         for text in sequences:
@@ -617,24 +662,78 @@ def add_features(font, stem):
     sortFeatureList(font["GSUB"].table)
 
 
+def kern_feature(font):
+    records = font["GPOS"].table.FeatureList.FeatureRecord
+    return next(r.Feature for r in records if r.FeatureTag == "kern")
+
+
+def kerning(font, left, right):
+    total = 0
+    for index in kern_feature(font).LookupListIndex:
+        for subtable in font["GPOS"].table.LookupList.Lookup[index].SubTable:
+            if left not in subtable.Coverage.glyphs:
+                continue
+            if subtable.Format == 1:
+                pairs = subtable.PairSet[subtable.Coverage.glyphs.index(left)]
+                records = [r for r in pairs.PairValueRecord if r.SecondGlyph == right]
+                if not records:
+                    continue
+                (record,) = records
+            else:
+                row = subtable.Class1Record[subtable.ClassDef1.classDefs.get(left, 0)]
+                record = row.Class2Record[subtable.ClassDef2.classDefs.get(right, 0)]
+            total += getattr(record.Value1, "XAdvance", 0)
+            break
+    return total
+
+
+def outer_letters(name):
+    letters = name.split(".")[0].split("_")
+    return letters[0], letters[-1]
+
+
+def pair_kerning(font):
+    """Kern every join like the letters at its two ends, and move the CLOSER pairs."""
+    names = font.getGlyphOrder()
+    pairs = {}
+    for join in (name for name in names if "_" in name):
+        first, last = outer_letters(join)
+        for name in names:
+            pairs[name, join] = kerning(font, name, first)
+            pairs[join, name] = kerning(font, last, name)
+    for pair in CLOSER:
+        for left in (name for name in names if outer_letters(name)[1] == pair[0]):
+            for right in (name for name in names if outer_letters(name)[0] == pair[1]):
+                pairs[left, right] = kerning(font, *pair) - closer(font, pair)
+    return {
+        pair: (buildValue({"XAdvance": amount}), None)
+        for pair, amount in pairs.items()
+        if amount
+    }
+
+
 def space_terminals(font):
     weight = font["OS/2"].usWeightClass
     # The shoulder gets closer to the o as the strokes get heavier.
-    tightening = round(40 - (weight - 300) * 0.06)
-    pairs = {
-        (left, "o"): (buildValue({"XAdvance": -tightening}), None)
-        for left in ("r", "r_r")
+    amount = round(40 - (weight - 300) * 0.06)
+    pairs = pair_kerning(font) | {
+        (left, "o"): (buildValue({"XAdvance": -amount}), None) for left in ("r", "r_r")
     }
+    if weight >= 700:
+        # The tail of j reaches under the stem of q.
+        pairs |= {
+            ("q", name): (buildValue({"XAdvance": 28}), None) for name in j_forms(font)
+        }
     if weight >= 800:
         space_heavy_terminals(font, pairs)
-    table = font["GPOS"].table
-    kern = next(
-        r.Feature for r in table.FeatureList.FeatureRecord if r.FeatureTag == "kern"
-    )
-    kern.LookupListIndex.append(len(table.LookupList.Lookup))
-    table.LookupList.Lookup.append(
-        buildLookup(buildPairPosGlyphs(pairs, font.getReverseGlyphMap()))
-    )
+    lookups = font["GPOS"].table.LookupList.Lookup
+    kern_feature(font).LookupListIndex.append(len(lookups))
+    lookups.append(buildLookup(buildPairPosGlyphs(pairs, font.getReverseGlyphMap())))
+
+
+def j_forms(font):
+    bases = ("j", "uni0237", "jcircumflex")
+    return [name for name in font.getGlyphOrder() if name.split(".")[0] in bases]
 
 
 def space_heavy_terminals(font, pairs):
@@ -648,12 +747,9 @@ def space_heavy_terminals(font, pairs):
                 pairs[left, right] = adjustment, None
 
     names = font.getGlyphOrder()
-    j_forms = [
-        name for name in names if name.split(".")[0] in ("j", "uni0237", "jcircumflex")
-    ]
+    f_ends = [name for name in names if outer_letters(name)[1] == "f"]
     f_forms = [name for name in names if name == "f" or name.startswith(("f_", "f."))]
     t_forms = [name for name in names if name == "t" or name.startswith("t_")]
-    space(["q"], j_forms, 55)
     space(
         ["r", "racute", "rcaron", "uni0157"],
         f_forms + t_forms + ["z", "zacute", "zcaron", "zdotaccent"],
@@ -662,35 +758,36 @@ def space_heavy_terminals(font, pairs):
     tails = ["q"]
     if font["post"].italicAngle:
         tails.append("j")
-        space(["j"], j_forms, 45)
-        space(["g"], j_forms, 22)
-        space(["f", "f.ss03", "f_f", "f_f.ss03", "t_f", "t_f.ss03"], ["T"], 22)
+        space(["j"], j_forms(font), 45)
+        space(["g"], j_forms(font), 22)
+        space(f_ends, ["T"], 22)
     space(tails, [name for name in f_forms if name.endswith(".ss03")], 24)
 
 
 def build(source, output):
     font = TTFont(BytesIO(source), recalcTimestamp=False)
     glyf = font["glyf"]
-    inset = (font["OS/2"].usWeightClass / 100 + 6) * (1 + RADIUS_INCREASE)
+    inset = 1.12 * (font["OS/2"].usWeightClass / 100 + 6)
     stem = glyf["dotlessi"].coordinates[7][0] - glyf["dotlessi"].coordinates[4][0]
+    shape_source(font, stem)
     draw_f_shoulder(glyf["f"])
     add_features(font, stem)
     space_terminals(font)
-    slope = tan(radians(-font["post"].italicAngle))
     for name, glyph in glyf.items():
         if glyph.numberOfContours > 0:
-            base = name.split(".")[0]
-            letter = base in {*ascii_letters, "uni0237"} or "_" in name
-            smooth(glyph, inset, stem if letter else None, slope)
+            extension = S_EXTENSION if name in ("s", "S") else EXTENSION
+            smooth(glyph, Pen(stem, inset, extension))
     for name, glyph in glyf.items():
         if glyph.numberOfContours:
             glyph.recalcBounds(glyf)
             font["hmtx"][name] = font["hmtx"][name][0], glyph.xMin
-    font["head"].fontRevision = 2.310
+    font["head"].fontRevision = float(VERSION)
     for record in font["name"].names:
         if record.nameID in (3, 5):
             value = (
-                "Version 2.310" if record.nameID == 5 else "2.310;" + record.toUnicode()
+                f"Version {VERSION}"
+                if record.nameID == 5
+                else f"{VERSION};{record.toUnicode()}"
             )
             record.string = value.encode(record.getEncoding())
     for flavor in ("ttf", "woff2"):
