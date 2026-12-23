@@ -4,7 +4,7 @@ from cmath import phase, rect
 from copy import deepcopy
 from dataclasses import dataclass
 from io import BytesIO
-from itertools import product
+from itertools import pairwise, product
 from math import acos, asin, atan2, copysign, cos, inf, pi, radians, sin, sqrt, tan
 from pathlib import Path
 from subprocess import check_output
@@ -30,7 +30,7 @@ from fontTools.varLib.featureVars import sortFeatureList
 
 from rounding import Pen, round_contour, sweep
 
-VERSION = "2.410"
+VERSION = "2.450"
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
 # Up to three f or t join each other, and an i or j that follows them.
@@ -43,8 +43,8 @@ RUNS = [
 ]
 LIGATURES = [run for run in RUNS if "t" not in run]
 DISCRETIONARY = [run for run in RUNS if "t" in run]
-# How far the second letter of a join moves toward the first. The joins of f and t leave about as
-# much room between their strokes as ij does.
+# How far the second letter of a join moves toward the first. The stems in fi and fj stay a bit
+# farther apart than those in ij, because the f also closes the gap at the top.
 TIGHTENING = {
     "rr": 76,
     "ij": 52,
@@ -54,14 +54,15 @@ TIGHTENING = {
     "tf": 66,
     "ft": 48,
     "ff": 46,
-    "fi": 160,
-    "fj": 160,
+    "fi": 80,
+    "fj": 80,
     "ti": 32,
     "tj": 20,
 }
 # The tail of a hooked f takes the place where the tail of j would go.
 HOOKED_TIGHTENING = TIGHTENING | {"fj": 46}
-# The f of these pairs bends over the next letter and ends in its dot, which it tops by the crest.
+# The f of these pairs bends over the next letter and ends in its dot, which it tops by the crest
+# or more.
 MERGED = ("fi", "fj")
 CREST = 14
 # How much closer these pairs move in Light and in ExtraBold. The gaps in tj and fj then match fi,
@@ -304,33 +305,26 @@ def hang_dot(arch, dot):
         sweep(point, center.real, center.imag, radius, start, stop)
 
     width = 2 * arch.stem
-    top = ball.imag + size + CREST
     reach = ball.real - arch.left
-    # One circle can run from the upright stem into the ball. Where the ball is so far away that this
-    # circle would start below the crossbar, a smaller one rises to the top and a flatter one falls.
-    rise = min(
-        reach + CREST - sqrt(2 * CREST * (reach - size)),
-        top - BAR_TOP - 14,
-    )
-    fall = ((reach - rise) ** 2 + (size + CREST) ** 2 - size**2) / (2 * CREST)
-    bend = complex(arch.left + rise, top - rise)
-    center = complex(bend.real, top - fall)
-    turn = phase(ball - center)
+    # One circle runs from the upright stem into the ball. It rises higher where the ball is so far
+    # away that it would start below the crossbar.
+    drop = reach - (ball.imag + size - BAR_TOP - 14)
+    crest = max(CREST, drop**2 / (2 * (reach - size)))
+    radius = reach + crest - sqrt(2 * crest * (reach - size))
+    bend = complex(arch.left + radius, ball.imag + size + crest - radius)
     # The hollow beside the ball is a circle that touches the ball and the inner edge.
-    hollow = (rise - width) / 2
-    near, far = fall - width - hollow, fall - size
-    back = turn + acos((near**2 + far**2 - (hollow + size) ** 2) / (2 * near * far))
-    pit = center + rect(near, back)
+    hollow = (radius - width) / 2
+    turn = phase(ball - bend)
+    far = radius - size
+    back = turn + acos((hollow**2 + far**2 - (hollow + size) ** 2) / (2 * hollow * far))
+    pit = bend + rect(hollow, back)
     leave = phase(ball - pit)
 
     point(arch.left, bend.imag, 1)
-    bow(bend, rise, pi, pi / 2)
-    bow(center, fall, pi / 2, turn)
+    bow(bend, radius, pi, turn)
     bow(ball, size, turn, leave - pi)
     bow(pit, hollow, leave, back)
-    if back < pi / 2:
-        bow(center, fall - width, back, pi / 2)
-    bow(bend, rise - width, max(back, pi / 2), pi)
+    bow(bend, radius - width, back, pi)
     return outline
 
 
@@ -537,6 +531,26 @@ def closer(font, pair):
     return round(light + (heavy - light) * (font["OS/2"].usWeightClass - 300) / 500)
 
 
+def right_side(font, name):
+    """Measure the room to the right of an upright stem."""
+    middle = BAR_TOP / 2
+    edges = [
+        stem_at(a, b, middle)[0]
+        for contour in glyph_contours(font["glyf"], name)
+        for a, b in pairwise([*contour, contour[0]])
+        if min(a[1], b[1]) < middle < max(a[1], b[1])
+    ]
+    return font["hmtx"][name][0] - max(edges)
+
+
+def join_closer(font, letters):
+    """Tell how much closer the next letter follows a join than a lone i or j."""
+    # The crossbar ties the last stem to the one before it, so the join ends like n.
+    if len(letters) == 1 or letters[-1] not in "ij":
+        return 0
+    return round(right_side(font, letters[-1]) - right_side(font, "n"))
+
+
 def join_letters(font, letters, hooked=False):
     """Walk across the tops of the joined bars, then back along their bases."""
     glyf = font["glyf"]
@@ -598,6 +612,7 @@ def join_letters(font, letters, hooked=False):
             upper.extend(points[corner + 2 :] + points[: corner - 1])
             upper.append(stem_at(points[corner - 2], points[corner - 1], bottom))
 
+    width -= join_closer(font, letters)
     contour = upper + [point for portion in reversed(lower) for point in portion]
     return from_contours([contour, *dot]), width
 
@@ -736,6 +751,10 @@ def pair_kerning(font):
         for name in names:
             pairs[name, join] = kerning(font, name, first)
             pairs[join, name] = kerning(font, last, name)
+            if name.startswith("j.tucked"):
+                # The tail has to end flush with the stem of i.
+                letters = join.split(".")[0].replace("_", "")
+                pairs[join, name] += join_closer(font, letters)
     for pair in CLOSER:
         for left in (name for name in names if outer_letters(name)[1] == pair[0]):
             for right in (name for name in names if outer_letters(name)[0] == pair[1]):

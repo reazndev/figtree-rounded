@@ -22,6 +22,7 @@ from build import (
     RUNS,
     TIGHTENING,
     glyph_contours,
+    join_closer,
 )
 from rounding import OVERSHOOT
 
@@ -183,6 +184,10 @@ def check_tucked_j(font, shaper):
                 extra = font["hmtx"]["j.ss04"][0] - font["hmtx"]["j"][0]
                 expected = separate - TIGHTENING["ij"] + extra * flagged
                 assert font["hmtx"][names[-1]][0] == expected, text
+                # The j keeps its distance from i, even where other letters follow closer.
+                kern = advance(shaper, text, features) - expected
+                kern -= advance(shaper, text[:-1], features)
+                assert abs(kern - join_closer(font, text[:-1])) <= 1, text
                 assert not overlap(font, shaper, text, features), text
         assert shape(shaper, text, {})[-1] == "j", text
     for name in ("j.tucked", "j.tucked.ss04"):
@@ -293,7 +298,9 @@ def check(path, original):
             assert name not in shape(shaper, text, {})
             assert name in shape(shaper, "a" + text + "a", options)
         separate = advance(shaper, text, {"liga": False})
-        assert font["hmtx"][name][0] == separate - tightened(text)
+        expected = separate - tightened(text) - join_closer(font, text)
+        # The build measures the stems before it rounds the outlines.
+        assert abs(font["hmtx"][name][0] - expected) <= text.endswith(("i", "j")), text
         if "f" in text:
             assert shape(shaper, text, {**options, "ss03": True}) == [name + ".ss03"]
             assert contours(font, name + ".ss03") == count, name
