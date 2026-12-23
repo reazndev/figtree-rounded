@@ -30,7 +30,7 @@ from fontTools.varLib.featureVars import sortFeatureList
 
 from rounding import Pen, round_contour, sweep
 
-VERSION = "2.450"
+VERSION = "2.460"
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
 # Up to three f or t join each other, and an i or j that follows them.
@@ -44,7 +44,8 @@ RUNS = [
 LIGATURES = [run for run in RUNS if "t" not in run]
 DISCRETIONARY = [run for run in RUNS if "t" in run]
 # How far the second letter of a join moves toward the first. The stems in fi and fj stay a bit
-# farther apart than those in ij, because the f also closes the gap at the top.
+# farther apart than those in ij, because the f also closes the gap at the top. An fi is wider than
+# an fj, which looks as wide because its tail closes the gap at the bottom.
 TIGHTENING = {
     "rr": 76,
     "ij": 52,
@@ -54,7 +55,7 @@ TIGHTENING = {
     "tf": 66,
     "ft": 48,
     "ff": 46,
-    "fi": 80,
+    "fi": 46,
     "fj": 80,
     "ti": 32,
     "tj": 20,
@@ -65,8 +66,8 @@ HOOKED_TIGHTENING = TIGHTENING | {"fj": 46}
 # or more.
 MERGED = ("fi", "fj")
 CREST = 14
-# How much closer these pairs move in Light and in ExtraBold. The gaps in tj and fj then match fi,
-# and those in TX and XT match TT.
+# How much closer these pairs move in Light and in ExtraBold. Before they join, the gaps
+# in tj and fj then match fi, and those in TX and XT match TT.
 CLOSER = {"tj": (71, 47), "fj": (40, 20), "TX": (25, 64), "XT": (25, 64)}
 # The tops of the crossbar of f and t, and of b, d, h, k and l.
 BAR_TOP = 500
