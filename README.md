@@ -18,11 +18,12 @@ Try "Quiet", "butter", "vrij", "tijd", "bootje" and "ATTIC" with discretionary l
 | `dlig` | Does the same for runs of f and t, such as tt, ti, tj, tfi and ftfi. Also joins TT and Qu, and moves a j under the i before it | Off |
 | `ss03` | Gives f a leftward hook below the baseline, including in ligatures | Off |
 | `ss04` | Adds a short rightward stroke at the top of j, ȷ and ĵ | Off |
+| `ss05` | Turns `->`, `<-`, `=>`, `>=`, `<=`, `!=` and `!==` into symbols and moves the bars of `==` and `===` closer. Longer runs such as `<=>` stay as typed | Off |
 
-To enable all three optional settings on the web, use this CSS.
+To enable all four optional settings on the web, use this CSS.
 
 ```css
-font-feature-settings: "ss03" 1, "ss04" 1, "dlig" 1;
+font-feature-settings: "ss03" 1, "ss04" 1, "ss05" 1, "dlig" 1;
 ```
 
 ## Rebuild the fonts

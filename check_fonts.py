@@ -18,6 +18,7 @@ from build import (
     HOOKED_TIGHTENING,
     LIGATURES,
     MERGED,
+    OPERATORS,
     ROOT,
     RUNS,
     TIGHTENING,
@@ -65,7 +66,7 @@ def check_areas(font, original):
     """Find shapes that the rounding cut away. A join has to keep what its letters had."""
     known = set(original.getGlyphOrder())
     for name in font.getGlyphOrder():
-        if font["glyf"][name].numberOfContours < 1:
+        if font["glyf"][name].numberOfContours < 1 or name in OPERATORS.values():
             continue
         parts = [name] if name in known else name.split(".")[0].split("_")
         before = sum(abs(outline(original, part).area) for part in parts)
@@ -194,6 +195,30 @@ def check_tucked_j(font, shaper):
         assert contours(font, name) == 2, name
 
 
+def check_operators(font, shaper):
+    names = font.getBestCmap()
+    for text, name in OPERATORS.items():
+        typed = [names[ord(character)] for character in text]
+        assert shape(shaper, text, {"dlig": True}) == typed, text
+        assert shape(shaper, f"a{text}b", {"ss05": True}) == ["a", name, "b"], text
+    # Part of a longer run must not turn into an operator.
+    for text in ("<->", "<=>", "-->", "==>", ">>=", "====", "!===", "<!--", "====="):
+        typed = [names[ord(character)] for character in text]
+        assert shape(shaper, text, {"ss05": True}) == typed, text
+    glyf = font["glyf"]
+    for name, count in (
+        ("equal_equal", 4),
+        ("equal_equal_equal", 6),
+        ("exclam_equal", contours(font, "notequal")),
+        ("exclam_equal_equal", 5),
+        ("equal_greater", 1),
+    ):
+        assert contours(font, name) == count, name
+        middle = (glyf[name].yMin + glyf[name].yMax) / 2
+        expected = (glyf["equal"].yMin + glyf["equal"].yMax) / 2
+        assert abs(middle - expected) <= 2, name
+
+
 def overlap(font, shaper, text, features):
     """Tell whether the last two glyphs of a text touch."""
     buf = layout(shaper, text, features)
@@ -229,6 +254,7 @@ def check(path, original):
     check_overshoot(font)
     check_spacing(font, shaper)
     check_tucked_j(font, shaper)
+    check_operators(font, shaper)
     q, qu = font["glyf"]["Q"], font["glyf"]["Q_u"]
     assert (
         q.coordinates[q.endPtsOfContours[0] + 1 :]

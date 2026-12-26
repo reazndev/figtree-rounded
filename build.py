@@ -5,7 +5,20 @@ from copy import deepcopy
 from dataclasses import dataclass
 from io import BytesIO
 from itertools import pairwise, product
-from math import acos, asin, atan2, copysign, cos, inf, pi, radians, sin, sqrt, tan
+from math import (
+    acos,
+    asin,
+    atan2,
+    copysign,
+    cos,
+    hypot,
+    inf,
+    pi,
+    radians,
+    sin,
+    sqrt,
+    tan,
+)
 from pathlib import Path
 from subprocess import check_output
 
@@ -67,6 +80,23 @@ CREST = 14
 # How much closer these pairs move in Light and in ExtraBold. Before they join, the gap in tj then
 # matches ti, that in fj matches fi, and those in TX and XT match TT.
 CLOSER = {"tj": (41, 22), "fj": (40, 20), "TX": (25, 64), "XT": (25, 64)}
+# What the operators of ss05 become. Names with an underscore are drawn here.
+OPERATORS = {
+    "->": "arrowright",
+    "<-": "arrowleft",
+    "=>": "equal_greater",
+    ">=": "greaterequal",
+    "<=": "lessequal",
+    "==": "equal_equal",
+    "===": "equal_equal_equal",
+    "!=": "exclam_equal",
+    "!==": "exclam_equal_equal",
+}
+# The bars of = are 400 long. Those of == and === are shorter and stay apart, so that they can be
+# counted at text sizes.
+EQUAL_LENGTH = 400
+BAR_LENGTH = 340
+BAR_GAP = 64
 # The tops of the crossbar of f and t, and of b, d, h, k and l.
 BAR_TOP = 500
 ASCENDER = 700
@@ -504,12 +534,20 @@ def join_qu(first, second):
     ]
 
 
+def slant(contour, slope):
+    return [(x + slope * y, y, on) for x, y, on in contour]
+
+
 STYLISTIC = {"TT": join_capitals, "Qu": join_qu}
 
 
+def blend(font, light, heavy):
+    """Find the amount for this weight between those for Light and ExtraBold."""
+    return light + (heavy - light) * (font["OS/2"].usWeightClass - 300) / 500
+
+
 def closer(font, pair):
-    light, heavy = CLOSER.get(pair, (0, 0))
-    return round(light + (heavy - light) * (font["OS/2"].usWeightClass - 300) / 500)
+    return round(blend(font, *CLOSER.get(pair, (0, 0))))
 
 
 def right_side(font, name):
@@ -598,25 +636,157 @@ def join_letters(font, letters, hooked=False):
     return from_contours([contour, *dot]), width
 
 
-def add_lookup(font, subtable):
+def polygon(*corners):
+    return [(x, y, 1) for x, y in corners]
+
+
+def draw_bar(left, right, y, thickness):
+    low, high = y - thickness / 2, y + thickness / 2
+    return polygon((left, low), (left, high), (right, high), (right, low))
+
+
+def draw_slash(x, y, lean, height, thickness):
+    """Draw a slash around a point. It moves to the right by lean for each unit it rises."""
+    long = height / 2 / hypot(1, lean)
+    short = thickness / 2 / hypot(1, lean)
+    return polygon(
+        *(
+            (x + lean * long * end + short * side, y + long * end - lean * short * side)
+            for end, side in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+        )
+    )
+
+
+def draw_double_arrow(font, left, tip, y):
+    """Give two bars the head of an arrow. They end where they meet its arms."""
+    head, bar = blend(font, 57, 112), blend(font, 54, 102)
+    rise, run, spread = 234, blend(font, 259, 235), 88
+    size = hypot(rise, run)
+    # The middle of the arms meets here. Their edges run beside it.
+    point = tip - head / 2
+    edge = head / 2 * size / rise
+
+    def back(height):
+        return point - edge - height * run / rise
+
+    ends = [
+        (
+            point - run * (1 + head / 2 / size) + side * rise * head / 2 / size,
+            rise * (1 + head / 2 / size) + side * run * head / 2 / size,
+        )
+        for side in (-1, 1)
+    ]
+    outer, inner = spread + bar / 2, spread - bar / 2
+    upper = [(left, inner), (left, outer), (back(outer), outer), *ends]
+    lower = [(x, -height) for x, height in reversed(upper)]
+    corners = [*upper, (point + edge, 0), *lower]
+    corners += [(back(inner), -inner), (back(0), 0), (back(inner), inner)]
+    return polygon(*((x, y + height) for x, height in corners))
+
+
+def draw_operators(font):
+    """Draw the operators that the source lacks, with sharp corners for the rounding."""
+    glyf = font["glyf"]
+    slope = tan(radians(-font["post"].italicAngle))
+    rows = [[y for _, y, _ in bar] for bar in glyph_contours(glyf, "equal")]
+    heights = [(min(row) + max(row)) / 2 for row in rows]
+    middle = sum(heights) / 2
+    thickness = max(rows[0]) - min(rows[0])
+    side = (font["hmtx"]["equal"][0] - EQUAL_LENGTH) / 2
+
+    def bars(count):
+        step = BAR_LENGTH + BAR_GAP
+        return [
+            draw_bar(side + i * step, side + i * step + BAR_LENGTH, y, thickness)
+            for i in range(count)
+            for y in heights
+        ], 2 * side + count * step - BAR_GAP
+
+    def split_by_slash():
+        lean, slash, gap = 0.48, blend(font, 56, 106), blend(font, 45, 38)
+        room = slash * hypot(1, lean) / 2 + gap
+        width = 2 * (side + BAR_LENGTH + room)
+        cut = [(y, width / 2 + lean * (y - middle)) for y in heights]
+        return [
+            *(draw_bar(side, x - room, y, thickness) for y, x in cut),
+            *(draw_bar(x + room, width - side, y, thickness) for y, x in cut),
+            draw_slash(width / 2, middle, lean, 580, slash),
+        ], width
+
+    drawings = {
+        "equal_equal": bars(2),
+        "equal_equal_equal": bars(3),
+        "exclam_equal_equal": split_by_slash(),
+        "equal_greater": ([draw_double_arrow(font, 68, 700, middle)], 768),
+    }
+    # The italics lean around half the height of x.
+    glyphs = {
+        name: (
+            from_contours(
+                [
+                    [
+                        (x - slope * BAR_TOP / 2, y, on)
+                        for x, y, on in slant(contour, slope)
+                    ]
+                    for contour in contours
+                ]
+            ),
+            round(width),
+        )
+        for name, (contours, width) in drawings.items()
+    }
+    # The bars of the lone sign sit higher than those of =.
+    drop = round(middle - (glyf["notequal"].yMin + glyf["notequal"].yMax) / 2)
+    lowered = [
+        [(x + slope * drop, y + drop, on) for x, y, on in contour]
+        for contour in glyph_contours(glyf, "notequal")
+    ]
+    glyphs["exclam_equal"] = from_contours(lowered), font["hmtx"]["notequal"][0]
+    return glyphs
+
+
+def add_lookup(font, *subtables):
     lookups = font["GSUB"].table.LookupList.Lookup
-    lookups.append(buildLookup([subtable]))
+    lookups.append(buildLookup(list(subtables)))
     return len(lookups) - 1
 
 
-def replace_after(font, before, glyph, lookup):
-    """Apply a lookup to a glyph that follows one of the given glyphs."""
+def in_context(font, before, glyphs, after, lookup=None):
+    """Apply a lookup to a sequence between others. Without one, keep the sequence as it is."""
+    ids = font.getReverseGlyphMap()
     rule = otTables.ChainContextSubst()
     rule.Format = 3
-    ids = font.getReverseGlyphMap()
-    rule.BacktrackCoverage = [buildCoverage(before, ids)]
-    rule.InputCoverage = [buildCoverage([glyph], ids)]
-    rule.LookAheadCoverage = []
-    record = otTables.SubstLookupRecord()
-    record.SequenceIndex = 0
-    record.LookupListIndex = lookup
-    rule.SubstLookupRecord = [record]
+    rule.BacktrackCoverage = [buildCoverage(names, ids) for names in before]
+    rule.InputCoverage = [buildCoverage(names, ids) for names in glyphs]
+    rule.LookAheadCoverage = [buildCoverage(names, ids) for names in after]
+    rule.SubstLookupRecord = []
+    if lookup is not None:
+        record = otTables.SubstLookupRecord()
+        record.SequenceIndex = 0
+        record.LookupListIndex = lookup
+        rule.SubstLookupRecord.append(record)
     return rule
+
+
+def add_operators(font):
+    """Replace a run of operator characters only if all of it is one operator."""
+    names = font.getBestCmap()
+    sequences = {
+        tuple(names[ord(character)] for character in text): name
+        for text, name in OPERATORS.items()
+    }
+    replace = add_lookup(font, buildLigatureSubstSubtable(sequences))
+    signs = sorted({name for sequence in sequences for name in sequence})
+    triples = [sequence for sequence in sequences if len(sequence) == 3]
+    # The first rule that fits a run decides, so a longer run that is no operator stays as typed.
+    return add_lookup(
+        font,
+        in_context(font, [signs], [signs], []),
+        in_context(font, [], [signs] * 3, [signs]),
+        in_context(font, [], [set(column) for column in zip(*triples)], [], replace),
+        in_context(font, [], [signs] * 2, [signs]),
+        in_context(font, [], [signs] * 2, [], replace),
+    )
 
 
 def register(font, tag, lookups, title=None):
@@ -676,11 +846,15 @@ def add_features(font, stem):
                 hooks[name] = name + ".ss03"
                 add(hooks[name], *join_letters(font, text, hooked=True), kind=2)
         lookups[tag] = [add_lookup(font, buildLigatureSubstSubtable(substitutions))]
+    for name, drawing in draw_operators(font).items():
+        add(name, *drawing, kind=2)
     font.setGlyphOrder(glyf.glyphOrder)
     # Tuck in the j last, so that the i before it can join an f or t first.
     tuck = add_lookup(font, buildSingleSubstSubtable({"j": "j.tucked"}))
     before = ["i", *("_".join(run) for run in RUNS if run.endswith("i"))]
-    lookups["dlig"].append(add_lookup(font, replace_after(font, before, "j", tuck)))
+    lookups["dlig"].append(
+        add_lookup(font, in_context(font, [before], [["j"]], [], tuck))
+    )
     for tag, indices in lookups.items():
         register(font, tag, indices)
     for tag, mapping, title in (
@@ -690,6 +864,7 @@ def add_features(font, stem):
         register(
             font, tag, [add_lookup(font, buildSingleSubstSubtable(mapping))], title
         )
+    register(font, "ss05", [add_operators(font)], "Code operators")
     sortFeatureList(font["GSUB"].table)
 
 
