@@ -234,16 +234,12 @@ def check(path, original):
         q.coordinates[q.endPtsOfContours[0] + 1 :]
         != qu.coordinates[qu.endPtsOfContours[0] + 1 : qu.endPtsOfContours[1] + 1]
     )
-    adjustments = []
-    for text, left in (("ro", "r"), ("rro", "r_r")):
-        buf = layout(shaper, text, {"dlig": True})
-        adjustments.append(buf.glyph_positions[0].x_advance - font["hmtx"][left][0])
-    assert adjustments[0] == adjustments[1] < 0
+    assert advance(shaper, "ro", {}) < font["hmtx"]["r"][0] + font["hmtx"]["o"][0]
     for letter, tag in (("f", "ss03"), ("j", "ss04"), ("ȷ", "ss04"), ("ĵ", "ss04")):
         base = font.getBestCmap()[ord(letter)]
         assert shape(shaper, letter, {}) == [base]
         assert shape(shaper, letter, {tag: True}) == [base + "." + tag]
-    for pair in ("ct", "st", "sp", "tl", "fl"):
+    for pair in ("ct", "st", "sp", "tl", "fl", "Th", "rr", "CA", "Cv", "Sw"):
         assert shape(shaper, pair, {"dlig": True}) == list(pair)
     assert shape(shaper, "little", {"dlig": True}) == ["l", "i", "t_t", "l", "e"]
     for word, join in (("lifting", "f_t_i"), ("outfit", "t_f_i")):
@@ -260,10 +256,8 @@ def check(path, original):
                     "l",
                 ]
     for text, count in (
-        ("Th", 1),
         ("TT", 1),
         ("Qu", 3),
-        ("rr", 1),
     ):
         name = "_".join(text)
         assert shape(shaper, text, {}) == list(text)
@@ -277,7 +271,6 @@ def check(path, original):
         ("XTTX", "TT"),
         ("tte", "tt"),
         ("ffo", "ff"),
-        ("Thy", "Th"),
     ):
         joined = advance(shaper, text, {"dlig": True})
         separate = advance(shaper, text, {"liga": False})

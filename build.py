@@ -30,7 +30,7 @@ from fontTools.varLib.featureVars import sortFeatureList
 
 from rounding import Pen, round_contour, sweep
 
-VERSION = "2.460"
+VERSION = "2.470"
 ROOT = Path(__file__).resolve().parent
 BASE = "7a3540b1feda62267b64f7a183937fa6279b1237"
 # Up to three f or t join each other, and an i or j that follows them.
@@ -47,10 +47,8 @@ DISCRETIONARY = [run for run in RUNS if "t" in run]
 # farther apart than those in ij, because the f also closes the gap at the top. An fi is wider than
 # an fj, which looks as wide because its tail closes the gap at the bottom.
 TIGHTENING = {
-    "rr": 76,
     "ij": 52,
     "TT": 160,
-    "Th": 110,
     "tt": 66,
     "tf": 66,
     "ft": 48,
@@ -58,7 +56,7 @@ TIGHTENING = {
     "fi": 46,
     "fj": 80,
     "ti": 32,
-    "tj": 20,
+    "tj": 5,
 }
 # The tail of a hooked f takes the place where the tail of j would go.
 HOOKED_TIGHTENING = TIGHTENING | {"fj": 46}
@@ -66,9 +64,9 @@ HOOKED_TIGHTENING = TIGHTENING | {"fj": 46}
 # or more.
 MERGED = ("fi", "fj")
 CREST = 14
-# How much closer these pairs move in Light and in ExtraBold. Before they join, the gaps
-# in tj and fj then match fi, and those in TX and XT match TT.
-CLOSER = {"tj": (71, 47), "fj": (40, 20), "TX": (25, 64), "XT": (25, 64)}
+# How much closer these pairs move in Light and in ExtraBold. Before they join, the gap in tj then
+# matches ti, that in fj matches fi, and those in TX and XT match TT.
+CLOSER = {"tj": (41, 22), "fj": (40, 20), "TX": (25, 64), "XT": (25, 64)}
 # The tops of the crossbar of f and t, and of b, d, h, k and l.
 BAR_TOP = 500
 ASCENDER = 700
@@ -416,22 +414,9 @@ def horizontal_cap(x, y, radius, direction):
     return points
 
 
-def join_th(first, second):
-    (t,), (h,) = first, second
-    return [t[:10] + h[6:] + h[:3] + [stem_at(h[2], h[3], t[16][1])] + t[16:]]
-
-
 def join_capitals(first, second):
     (t,), (other,) = first, second
     return [t[:10] + other[10:] + other[:4] + t[16:]]
-
-
-def join_rr(first, second):
-    (r,), (other,) = first, second
-    # Carry the first shoulder into the second stem at its original thickness. It levels out only
-    # at the stem, so its top stays one curve.
-    edge = stem_at(other[2], other[3], r[17][1])
-    return [r[:12] + other[6:] + other[:3] + [edge] + r[17:]]
 
 
 def reach_under(stem, j):
@@ -519,12 +504,7 @@ def join_qu(first, second):
     ]
 
 
-STYLISTIC = {
-    "Th": join_th,
-    "TT": join_capitals,
-    "Qu": join_qu,
-    "rr": join_rr,
-}
+STYLISTIC = {"TT": join_capitals, "Qu": join_qu}
 
 
 def closer(font, pair):
@@ -771,9 +751,7 @@ def space_terminals(font):
     weight = font["OS/2"].usWeightClass
     # The shoulder gets closer to the o as the strokes get heavier.
     amount = round(40 - (weight - 300) * 0.06)
-    pairs = pair_kerning(font) | {
-        (left, "o"): (buildValue({"XAdvance": -amount}), None) for left in ("r", "r_r")
-    }
+    pairs = pair_kerning(font) | {("r", "o"): (buildValue({"XAdvance": -amount}), None)}
     if weight >= 700:
         # The tail of j reaches under the stem of q.
         pairs |= {

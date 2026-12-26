@@ -10,12 +10,12 @@ Licensed under the [SIL Open Font License 1.1](LICENSE), like the original.
 
 ## Letter styles and ligatures
 
-Try "The", "Quiet", "vrij", "tijd", "arrow" and "ATTIC" with discretionary ligatures on and off.
+Try "Quiet", "butter", "vrij", "tijd", "bootje" and "ATTIC" with discretionary ligatures on and off.
 
 | OpenType setting | Effect | Default |
 | --- | --- | --- |
 | `liga` | Joins up to three f, and an i or j after them. The last f arches over the i or j and ends in its dot | On |
-| `dlig` | Does the same for runs of f and t, such as tt, ti, tj, tfi and ftfi. Also joins Th, TT, Qu and rr, and moves a j under the i before it | Off |
+| `dlig` | Does the same for runs of f and t, such as tt, ti, tj, tfi and ftfi. Also joins TT and Qu, and moves a j under the i before it | Off |
 | `ss03` | Gives f a leftward hook below the baseline, including in ligatures | Off |
 | `ss04` | Adds a short rightward stroke at the top of j, ȷ and ĵ | Off |
 

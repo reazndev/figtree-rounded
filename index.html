@@ -294,7 +294,7 @@
 
   // What the font joins. Keep these patterns in step with RUNS and STYLISTIC in build.py.
   const LIGA_JOINS = "f{1,3}[ij]|f{2,3}";
-  const DLIG_JOINS = "Th|TT|Qu|rr|(?=f{0,2}t)(?:[ft]{1,3}[ij]|[ft]{2,3})";
+  const DLIG_JOINS = "TT|Qu|(?=f{0,2}t)(?:[ft]{1,3}[ij]|[ft]{2,3})";
   // dlig also joins a j to the i before it, whatever that i has joined already.
   const withTuckedJ = (joins) => joins.replaceAll("[ij]", "(?:ij?|j)");
 
@@ -302,8 +302,7 @@
     fi: "finder profile", fj: "fjord Eidsfjord", ff: "coffee cliff", ffi: "office traffic", ffj: "cliffjumper",
   };
   const DLIG = {
-    Th: "Thursday Theo", TT: "ATTIC BUTTON", Qu: "Quay Quince", ij: "vrij Dijk",
-    rr: "ferry arrow",
+    TT: "ATTIC BUTTON", Qu: "Quay Quince", ij: "vrij Dijk",
     tt: "butter jetty", ft: "soft craft", tf: "platform outfox", ti: "ticket motion", tj: "bootje matjes",
     fft: "offtake offtrack", tti: "knitting potting", fti: "drifting lifting", tfi: "outfit catfish",
   };
