@@ -1,0 +1,95 @@
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-Light.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-Bold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-ExtraBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 300;
+  font-style: italic;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-LightItalic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-Italic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 500;
+  font-style: italic;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-MediumItalic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 600;
+  font-style: italic;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-SemiBoldItalic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-BoldItalic.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Figtree Round";
+  font-weight: 800;
+  font-style: italic;
+  font-display: swap;
+  src: url("fonts/woff2/FigtreeRound-ExtraBoldItalic.woff2") format("woff2");
+}

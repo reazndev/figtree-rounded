@@ -2,11 +2,25 @@
 
 A rounded version of [Figtree](https://github.com/erikdkennedy/figtree) by Erik Kennedy, all credit goes to him. I love Figtree, but round corners are also very nice :)
 
-See it in use at [ruu.by](https://ruu.by).
+Try the [specimen](https://figtree-rounded.rubylabs.design) or see it in use at [ruu.by](https://ruu.by).
 
 Six weights from Light to ExtraBold, each with an italic. Available in `fonts/ttf` and `fonts/woff2`.
 
 Licensed under the [SIL Open Font License 1.1](LICENSE), like the original.
+
+## Use on the web
+
+Load all twelve styles from GitHub Pages:
+
+```html
+<link rel="stylesheet" href="https://figtree-rounded.rubylabs.design/fonts.css">
+```
+
+```css
+body {
+  font-family: "Figtree Round", sans-serif;
+}
+```
 
 ## Letter styles and ligatures
 
@@ -28,14 +42,4 @@ font-feature-settings: "ss03" 1, "ss04" 1, "ss05" 1, "dlig" 1;
 
 ## Rebuild the fonts
 
-The build reads the original TTFs from Git commit `7a3540b` so repeated builds never round a
-corner twice. Use a clone with that commit in its history. The build replaces both export folders'
-font files and leaves the separate upright UFO project alone.
-
-Run these commands in a Python virtual environment.
-
-```sh
-python -m pip install -r requirements.txt
-python build.py
-python check_fonts.py
-```
+The generator scripts (`build.py`, `rounding.py`, `check_fonts.py`) live on the [`gen` branch](https://github.com/reazndev/figtree-rounded/tree/gen). This `main` branch only ships the built fonts and web assets.
